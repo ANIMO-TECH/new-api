@@ -9,6 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestChannelValidateSettingsChecksCodexOAuthTokenURL(t *testing.T) {
+	for _, endpoint := range []string{"", "http://gateway.internal:8080/auth.openai.com/oauth/token", "https://auth.openai.com/oauth/token"} {
+		channel := &Channel{}
+		channel.SetSetting(dto.ChannelSettings{CodexOAuthTokenURL: endpoint})
+		require.NoError(t, channel.ValidateSettings())
+	}
+	for _, endpoint := range []string{"/oauth/token", "ftp://auth.example/token", "https://auth.example:0/token", "https://auth.example:65536/token", "https://user:secret@auth.example/token", "https://auth.example/token?secret=x", "https://auth.example/token#fragment"} {
+		channel := &Channel{}
+		channel.SetSetting(dto.ChannelSettings{CodexOAuthTokenURL: endpoint})
+		require.Error(t, channel.ValidateSettings(), endpoint)
+	}
+}
+
 func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	tests := []struct {
 		name    string

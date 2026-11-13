@@ -70,6 +70,27 @@ function isOptionalProxyURL(value: string | undefined): boolean {
   }
 }
 
+export function isOptionalCodexOAuthTokenURL(
+  value: string | undefined
+): boolean {
+  const trimmed = value?.trim() || ''
+  if (!trimmed) return true
+  try {
+    const url = new URL(trimmed)
+    return (
+      /^https?:\/\//.test(trimmed) &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      !trimmed.includes('?') &&
+      !trimmed.includes('#') &&
+      url.port !== '0'
+    )
+  } catch {
+    return false
+  }
+}
+
 export const HTTP_PROTOCOL_AUTO = 'auto'
 export const HTTP_PROTOCOL_HTTP1 = 'http1'
 export const MAX_HTTP2_CONNECTION_SHARDS = 8
@@ -272,6 +293,14 @@ export const channelFormSchema = z
       .string()
       .optional()
       .refine(isOptionalProxyURL, ERROR_MESSAGES.INVALID_PROXY),
+    codex_oauth_token_url: z
+      .string()
+      .trim()
+      .optional()
+      .refine(
+        isOptionalCodexOAuthTokenURL,
+        'Enter a complete HTTP or HTTPS OAuth token URL without credentials, query or fragment.'
+      ),
     billing_ratio: z
       .number()
       .min(0.01, ERROR_MESSAGES.INVALID_BILLING_RATIO)
@@ -455,6 +484,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   force_format: false,
   thinking_to_content: false,
   proxy: '',
+  codex_oauth_token_url: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
   pass_through_body_enabled: false,
@@ -495,6 +525,7 @@ export function transformChannelToFormDefaults(
     force_format: false,
     thinking_to_content: false,
     proxy: '',
+    codex_oauth_token_url: '',
     billing_ratio: undefined as number | undefined,
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
@@ -514,6 +545,7 @@ export function transformChannelToFormDefaults(
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
         proxy: parsed.proxy || '',
+        codex_oauth_token_url: parsed.codex_oauth_token_url || '',
         billing_ratio: parsed.billing_ratio ?? undefined,
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
@@ -640,6 +672,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
+  }
+
+  if (formData.type === 57 && formData.codex_oauth_token_url?.trim()) {
+    settingObj.codex_oauth_token_url = formData.codex_oauth_token_url.trim()
   }
 
   if (formData.billing_ratio != null && formData.billing_ratio !== 1) {

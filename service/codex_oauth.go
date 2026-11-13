@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,15 +28,22 @@ type CodexOAuthTokenResult struct {
 }
 
 func RefreshCodexOAuthToken(ctx context.Context, refreshToken string) (*CodexOAuthTokenResult, error) {
-	return RefreshCodexOAuthTokenWithProxy(ctx, refreshToken, "")
+	return RefreshCodexOAuthTokenWithProxy(ctx, refreshToken, "", "")
 }
 
-func RefreshCodexOAuthTokenWithProxy(ctx context.Context, refreshToken string, proxyURL string) (*CodexOAuthTokenResult, error) {
+func RefreshCodexOAuthTokenWithProxy(ctx context.Context, refreshToken string, proxyURL string, tokenURL string) (*CodexOAuthTokenResult, error) {
+	if err := common.ValidateCodexOAuthTokenURL(tokenURL); err != nil {
+		return nil, err
+	}
+	tokenURL = strings.TrimSpace(tokenURL)
+	if tokenURL == "" {
+		tokenURL = codexOAuthTokenURL
+	}
 	client, err := getCodexOAuthHTTPClient(proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	return refreshCodexOAuthToken(ctx, client, codexOAuthTokenURL, codexOAuthClientID, refreshToken)
+	return refreshCodexOAuthToken(ctx, client, tokenURL, codexOAuthClientID, refreshToken)
 }
 
 func refreshCodexOAuthToken(
@@ -74,22 +82,42 @@ func refreshCodexOAuthToken(
 		ExpiresIn    int    `json:"expires_in"`
 	}
 
-	if err := common.DecodeJson(resp.Body, &payload); err != nil {
-		return nil, err
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("codex oauth refresh failed: status=%d", resp.StatusCode)
 	}
+	if err := common.DecodeJson(io.LimitReader(resp.Body, 1<<20), &payload); err != nil {
+		return nil, errors.New("invalid codex oauth refresh response")
+	}
 
-	if strings.TrimSpace(payload.AccessToken) == "" || strings.TrimSpace(payload.RefreshToken) == "" || payload.ExpiresIn <= 0 {
+	if strings.TrimSpace(payload.AccessToken) == "" {
 		return nil, errors.New("codex oauth refresh response missing fields")
+	}
+	if strings.TrimSpace(payload.RefreshToken) == "" {
+		payload.RefreshToken = rt
+	}
+	expiresAt, err := codexTokenExpiry(payload.AccessToken, payload.ExpiresIn)
+	if err != nil {
+		return nil, err
 	}
 
 	return &CodexOAuthTokenResult{
 		AccessToken:  strings.TrimSpace(payload.AccessToken),
 		RefreshToken: strings.TrimSpace(payload.RefreshToken),
-		ExpiresAt:    time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second),
+		ExpiresAt:    expiresAt,
 	}, nil
+}
+
+// Codex token responses may omit expires_in; the access JWT carries exp.
+func codexTokenExpiry(accessToken string, expiresIn int) (time.Time, error) {
+	if expiresIn > 0 && expiresIn <= 366*24*60*60 {
+		return time.Now().Add(time.Duration(expiresIn) * time.Second), nil
+	}
+	if claims, ok := decodeJWTClaims(accessToken); ok {
+		if exp, ok := claims["exp"].(float64); ok && exp > float64(time.Now().Unix()) && exp < float64(time.Now().AddDate(1, 0, 1).Unix()) {
+			return time.Unix(int64(exp), 0), nil
+		}
+	}
+	return time.Time{}, errors.New("codex token response missing a valid expiry")
 }
 
 func getCodexOAuthHTTPClient(proxyURL string) (*http.Client, error) {

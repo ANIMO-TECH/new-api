@@ -173,6 +173,7 @@ import {
 } from '../../lib/status-code-risk-guard'
 import type { Channel } from '../../types'
 import { useChannels } from '../channels-provider'
+import { CodexDeviceLogin } from '../codex-device-login'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
 import {
@@ -284,6 +285,7 @@ const SENSITIVE_FORM_FIELDS = [
   'force_format',
   'thinking_to_content',
   'proxy',
+  'codex_oauth_token_url',
   'billing_ratio',
   'http_protocol',
   'http2_connection_shards',
@@ -3081,6 +3083,50 @@ export function ChannelMutateDrawer({
 
                               {currentType === 57 && (
                                 <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
+                                  <FormField
+                                    control={form.control}
+                                    name='codex_oauth_token_url'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('OAuth refresh URL')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            {...field}
+                                            value={field.value || ''}
+                                            placeholder='https://auth.openai.com/oauth/token'
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Leave blank for OpenAI. Use a full URL with any port and gateway path; save before refreshing. Browser authorization requires /oauth/token and CORS support.'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  <CodexDeviceLogin
+                                    key={channelId || 'new'}
+                                    active={open}
+                                    disabled={
+                                      sensitiveLocked ||
+                                      isSubmitting ||
+                                      isMultiKeyChannel ||
+                                      multiKeyMode !== 'single'
+                                    }
+                                    tokenURL={form.watch(
+                                      'codex_oauth_token_url'
+                                    )}
+                                    onAuthorized={(credential) => {
+                                      form.setValue('key', credential, {
+                                        shouldDirty: true,
+                                        shouldValidate: true,
+                                      })
+                                      setChannelKey(null)
+                                    }}
+                                  />
                                   <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                                     <div className='text-muted-foreground text-xs'>
                                       {t(

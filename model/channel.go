@@ -967,6 +967,9 @@ func (channel *Channel) ValidateSettings() error {
 	if _, err := common.ParseProxyURLStrict(channelParams.Proxy); err != nil {
 		return fmt.Errorf("invalid channel proxy: %w", err)
 	}
+	if err := common.ValidateCodexOAuthTokenURL(channelParams.CodexOAuthTokenURL); err != nil {
+		return err
+	}
 	if err := channelParams.ValidateBillingRatio(); err != nil {
 		return err
 	}
