@@ -23,7 +23,7 @@ For commercial licensing, please contact support@quantumnous.com
  * UI can be rendered from the same backend expressions.
  *
  * The grammar is intentionally narrow: we only support the shapes that the
- * server emits (tiered pricing + request-rule conditional multipliers), so
+ * server supports (tiered pricing and billing multipliers), so
  * the regular expressions are exact rather than tolerant of arbitrary
  * expression syntax.
  */
@@ -259,7 +259,10 @@ function stripExprVersion(exprStr: string): { version: number; body: string } {
   return { version: 1, body: exprStr }
 }
 
-function parseTierBody(bodyStr: string): Record<string, number> {
+function parseTierBody(
+  bodyStr: string,
+  multiplier: number
+): Record<string, number> {
   const coeffs: Record<string, number> = {}
   const re = new RegExp(BILLING_VAR_REGEX.source, 'g')
   let m
@@ -268,7 +271,7 @@ function parseTierBody(bodyStr: string): Record<string, number> {
   }
   const tier: Record<string, number> = {}
   for (const [varName, field] of Object.entries(BILLING_VAR_KEY_TO_FIELD)) {
-    tier[field] = coeffs[varName] || 0
+    tier[field] = (coeffs[varName] || 0) * multiplier
   }
   return tier
 }
@@ -277,6 +280,16 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
   if (!exprStr) return []
   try {
     const { body } = stripExprVersion(exprStr)
+    const factors = splitTopLevelMultiply(body)
+    let multiplier = 1
+    if (
+      factors.length === 2 &&
+      hasFullOuterParens(factors[0]) &&
+      NUMERIC_LITERAL_REGEX.test(factors[1])
+    ) {
+      const factor = Number(factors[1])
+      if (Number.isFinite(factor) && factor > 0) multiplier = factor
+    }
     const condGroup =
       `((?:(?:p|c|len)\\s*(?:<|<=|>|>=)\\s*[\\d.eE+]+)` +
       `(?:\\s*&&\\s*(?:p|c|len)\\s*(?:<|<=|>|>=)\\s*[\\d.eE+]+)*)`
@@ -301,7 +314,7 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
           }
         }
       }
-      const tier = parseTierBody(m[3]) as ParsedTier
+      const tier = parseTierBody(m[3], multiplier) as ParsedTier
       tier.label = m[2]
       tier.conditions = conditions
       tiers.push(tier)
