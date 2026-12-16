@@ -126,22 +126,21 @@ describe('Per-channel Responses compatibility', () => {
 })
 
 describe('Channel affinity retry count', () => {
-  test('restores a stored count and clears it when saved as zero', () => {
+  test('uses one for an omitted count and preserves an explicit zero', () => {
     const original = transformFormDataToCreatePayload(form).channel
-    const editing = transformChannelToFormDefaults(
-      channelSchema.parse({
-        ...original,
-        id: 42,
-        status: 1,
-        created_time: 0,
-        test_time: 0,
-        response_time: 0,
-        other: '',
-        remark: '',
-        balance_updated_time: 0,
-        setting: JSON.stringify({ affinity_retry_count: 2 }),
-      })
-    )
+    const channel = channelSchema.parse({
+      ...original,
+      id: 42,
+      status: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      other: '',
+      remark: '',
+      balance_updated_time: 0,
+      setting: JSON.stringify({ affinity_retry_count: 2 }),
+    })
+    const editing = transformChannelToFormDefaults(channel)
 
     assert.equal(editing.affinity_retry_count, 2)
     assert.equal(
@@ -149,9 +148,18 @@ describe('Channel affinity retry count', () => {
         .affinity_retry_count,
       2
     )
+    const disabled = buildSettingJSON({ ...editing, affinity_retry_count: 0 })
+    assert.equal(JSON.parse(disabled).affinity_retry_count, 0)
     assert.equal(
-      JSON.parse(buildSettingJSON({ ...editing, affinity_retry_count: 0 }))
+      transformChannelToFormDefaults({ ...channel, setting: disabled })
         .affinity_retry_count,
+      0
+    )
+
+    const legacy = transformChannelToFormDefaults({ ...channel, setting: '{}' })
+    assert.equal(legacy.affinity_retry_count, 1)
+    assert.equal(
+      JSON.parse(buildSettingJSON(legacy)).affinity_retry_count,
       undefined
     )
   })

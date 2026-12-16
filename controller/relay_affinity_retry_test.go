@@ -59,18 +59,18 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		retryCount int
+		retryCount *int
 		seed       bool
 		autoBan    bool
 		responses  []int
 		want       []string
 	}{
-		{"success keeps the preferred channel enabled", 1, true, true, []int{502, 200}, []string{"primary", "primary"}},
-		{"configured count permits multiple retries", 2, true, false, []int{502, 503, 200}, []string{"primary", "primary", "primary"}},
-		{"authentication failure moves to fallback", 1, true, false, []int{401, 200}, []string{"primary", "backup"}},
-		{"a cache miss uses normal fallback", 1, false, false, []int{502, 200}, []string{"primary", "backup"}},
-		{"zero uses normal fallback", 0, true, false, []int{502, 200}, []string{"primary", "backup"}},
-		{"both fallback attempts remain available", 1, true, true, []int{502, 502, 502, 200}, []string{"primary", "primary", "backup", "last"}},
+		{"default retry keeps the preferred channel enabled", nil, true, true, []int{502, 200}, []string{"primary", "primary"}},
+		{"configured count permits multiple retries", common.GetPointer(2), true, false, []int{502, 503, 200}, []string{"primary", "primary", "primary"}},
+		{"authentication failure moves to fallback", nil, true, false, []int{401, 200}, []string{"primary", "backup"}},
+		{"a cache miss uses normal fallback", nil, false, false, []int{502, 200}, []string{"primary", "backup"}},
+		{"explicit zero uses normal fallback", common.GetPointer(0), true, false, []int{502, 200}, []string{"primary", "backup"}},
+		{"both fallback attempts remain available", common.GetPointer(1), true, true, []int{502, 502, 502, 200}, []string{"primary", "primary", "backup", "last"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupModelListControllerTestDB(t)

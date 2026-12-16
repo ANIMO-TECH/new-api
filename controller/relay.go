@@ -352,7 +352,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 
 func shouldRetryAffinityChannel(c *gin.Context, info *relaycommon.RelayInfo, channelID, used int, err *types.NewAPIError) bool {
 	if info.ChannelMeta == nil ||
-		used >= min(info.ChannelSetting.AffinityRetryCount, dto.MaxChannelAffinityRetries) ||
+		used >= info.ChannelSetting.AffinityRetries() ||
 		!service.IsChannelSelectedByAffinity(c, channelID) ||
 		c.Writer.Written() || c.Request.Context().Err() != nil ||
 		types.IsSkipRetryError(err) || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {

@@ -150,6 +150,7 @@ import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
+  DEFAULT_CHANNEL_AFFINITY_RETRIES,
   MAX_CHANNEL_AFFINITY_RETRIES,
   channelFormSchema,
   channelsQueryKeys,
@@ -340,7 +341,8 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
-    values.affinity_retry_count ||
+    (values.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
+      DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     values.proxy?.trim() ||
     (values.billing_ratio != null && values.billing_ratio !== 1) ||
     values.system_prompt?.trim() ||
@@ -1018,7 +1020,8 @@ export function ChannelMutateDrawer({
   const routingStrategyConfigured = Boolean(
     currentPriority ||
     currentWeight ||
-    currentAffinityRetryCount ||
+    (currentAffinityRetryCount ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
+      DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     currentTestModel?.trim() ||
     (currentAutoBan ?? 1) !== 1
   )
@@ -3841,11 +3844,14 @@ export function ChannelMutateDrawer({
                                       max={MAX_CHANNEL_AFFINITY_RETRIES}
                                       step={1}
                                       disabled={sensitiveLocked || isSubmitting}
-                                      value={field.value ?? 0}
+                                      value={
+                                        field.value ??
+                                        DEFAULT_CHANNEL_AFFINITY_RETRIES
+                                      }
                                       onChange={(event) =>
                                         field.onChange(
                                           event.target.value === ''
-                                            ? 0
+                                            ? DEFAULT_CHANNEL_AFFINITY_RETRIES
                                             : event.target.valueAsNumber
                                         )
                                       }

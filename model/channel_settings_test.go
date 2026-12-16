@@ -3,6 +3,7 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
@@ -25,13 +26,14 @@ func TestChannelValidateSettingsChecksCodexOAuthTokenURL(t *testing.T) {
 func TestChannelValidateSettingsChecksAffinityRetryCount(t *testing.T) {
 	channel := &Channel{}
 	require.NoError(t, channel.ValidateSettings())
-	for _, count := range []int{1, dto.MaxChannelAffinityRetries} {
-		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: count})
+	require.Equal(t, 1, channel.GetSetting().AffinityRetries())
+	for _, count := range []int{0, 1, dto.MaxChannelAffinityRetries} {
+		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: common.GetPointer(count)})
 		require.NoError(t, channel.ValidateSettings())
-		require.Equal(t, count, channel.GetSetting().AffinityRetryCount)
+		require.Equal(t, count, channel.GetSetting().AffinityRetries())
 	}
 	for _, count := range []int{-1, dto.MaxChannelAffinityRetries + 1} {
-		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: count})
+		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: common.GetPointer(count)})
 		require.ErrorContains(t, channel.ValidateSettings(), "affinity_retry_count")
 	}
 }
