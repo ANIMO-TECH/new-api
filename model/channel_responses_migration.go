@@ -12,10 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	legacyChannelResponsesOption = "global.chat_completions_to_responses_policy"
-	channelResponsesMigration    = "migration.channel_responses_v1"
-)
+const legacyChannelResponsesOption = "global.chat_completions_to_responses_policy"
 
 type legacyChannelResponsesPolicy struct {
 	Enabled       bool     `json:"enabled"`
@@ -26,17 +23,14 @@ type legacyChannelResponsesPolicy struct {
 }
 
 func migrateLegacyChannelResponses(db *gorm.DB) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+	var removed bool
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var option Option
 		err := lockForUpdate(tx).Where(&Option{Key: legacyChannelResponsesOption}).Take(&option).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		if err != nil {
-			return err
-		}
-		var completed int64
-		if err := tx.Model(&Option{}).Where(&Option{Key: channelResponsesMigration}).Count(&completed).Error; err != nil || completed > 0 {
 			return err
 		}
 
@@ -69,9 +63,14 @@ func migrateLegacyChannelResponses(db *gorm.DB) error {
 			}
 		}
 
-		// Keep the previous option for binaries rolled back during deployment.
-		return tx.Create(&Option{Key: channelResponsesMigration, Value: "true"}).Error
+		result := tx.Where(&Option{Key: legacyChannelResponsesOption}).Delete(&Option{})
+		removed = result.RowsAffected == 1
+		return result.Error
 	})
+	if err == nil && removed {
+		common.SysLog("Migrated and removed the legacy global Chat to Responses policy")
+	}
+	return err
 }
 
 func moveChannelResponsesModels(tx *gorm.DB, channel *Channel, patterns []*regexp.Regexp) error {

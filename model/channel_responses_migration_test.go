@@ -35,7 +35,7 @@ func TestMigrateLegacyChannelResponsesPreservesEffectiveModels(t *testing.T) {
 		require.NoError(t, db.First(&untouched, id).Error)
 		assert.Nil(t, untouched.GetSetting().ChatToResponses)
 	}
-	assert.Equal(t, policy.Value, requireOptionValue(t, db, legacyChannelResponsesOption))
+	requireOptionMissing(t, db, legacyChannelResponsesOption)
 
 	require.NoError(t, db.Model(&Channel{}).Where("id = ?", 100).Update("setting", `{"http_protocol":"http1"}`).Error)
 	require.NoError(t, migrateLegacyChannelResponses(db))

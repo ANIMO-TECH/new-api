@@ -191,7 +191,7 @@ func InitOptionMap() {
 func loadOptionsFromDatabase() {
 	options, _ := AllOption()
 	for _, option := range options {
-		if option.Key == legacyChannelResponsesOption || option.Key == channelResponsesMigration {
+		if option.Key == legacyChannelResponsesOption {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)
@@ -210,7 +210,7 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
-	if key == legacyChannelResponsesOption || key == channelResponsesMigration {
+	if key == legacyChannelResponsesOption {
 		return fmt.Errorf("Chat to Responses compatibility is configured on each channel")
 	}
 	if key == operation_setting.ToolPriceOptionKey {
