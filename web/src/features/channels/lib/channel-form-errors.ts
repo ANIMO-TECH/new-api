@@ -31,6 +31,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'test_endpoint_type',
   'test_request_body',
   'auto_ban',
+  'affinity_retry_count',
   'tag',
   'remark',
   'param_override',

@@ -124,3 +124,45 @@ describe('Per-channel Responses compatibility', () => {
     )
   })
 })
+
+describe('Channel affinity retry count', () => {
+  test('restores a stored count and clears it when saved as zero', () => {
+    const original = transformFormDataToCreatePayload(form).channel
+    const editing = transformChannelToFormDefaults(
+      channelSchema.parse({
+        ...original,
+        id: 42,
+        status: 1,
+        created_time: 0,
+        test_time: 0,
+        response_time: 0,
+        other: '',
+        remark: '',
+        balance_updated_time: 0,
+        setting: JSON.stringify({ affinity_retry_count: 2 }),
+      })
+    )
+
+    assert.equal(editing.affinity_retry_count, 2)
+    assert.equal(
+      JSON.parse(transformFormDataToUpdatePayload(editing, 42).setting || '{}')
+        .affinity_retry_count,
+      2
+    )
+    assert.equal(
+      JSON.parse(buildSettingJSON({ ...editing, affinity_retry_count: 0 }))
+        .affinity_retry_count,
+      undefined
+    )
+  })
+
+  test('rejects negative, fractional, and out-of-range counts', () => {
+    for (const count of [-1, 0.5, 11]) {
+      assert.equal(
+        channelFormSchema.safeParse({ ...form, affinity_retry_count: count })
+          .success,
+        false
+      )
+    }
+  })
+})

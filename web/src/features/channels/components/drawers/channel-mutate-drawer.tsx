@@ -150,6 +150,7 @@ import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
+  MAX_CHANNEL_AFFINITY_RETRIES,
   channelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
@@ -287,6 +288,7 @@ const SENSITIVE_FORM_FIELDS = [
   'proxy',
   'codex_oauth_token_url',
   'billing_ratio',
+  'affinity_retry_count',
   'http_protocol',
   'http2_connection_shards',
   'pass_through_body_enabled',
@@ -338,6 +340,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
+    values.affinity_retry_count ||
     values.proxy?.trim() ||
     (values.billing_ratio != null && values.billing_ratio !== 1) ||
     values.system_prompt?.trim() ||
@@ -742,6 +745,7 @@ export function ChannelMutateDrawer({
   const currentWeight = form.watch('weight')
   const currentTestModel = form.watch('test_model')
   const currentAutoBan = form.watch('auto_ban')
+  const currentAffinityRetryCount = form.watch('affinity_retry_count')
   const currentTag = form.watch('tag')
   const currentRemark = form.watch('remark')
   const currentStatusCodeMapping = form.watch('status_code_mapping')
@@ -1014,6 +1018,7 @@ export function ChannelMutateDrawer({
   const routingStrategyConfigured = Boolean(
     currentPriority ||
     currentWeight ||
+    currentAffinityRetryCount ||
     currentTestModel?.trim() ||
     (currentAutoBan ?? 1) !== 1
   )
@@ -3819,6 +3824,42 @@ export function ChannelMutateDrawer({
                                 )}
                               />
                             </div>
+
+                            <FormField
+                              control={form.control}
+                              name='affinity_retry_count'
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>
+                                    {t('Channel Affinity Retry Count')}
+                                  </FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      {...field}
+                                      type='number'
+                                      min={0}
+                                      max={MAX_CHANNEL_AFFINITY_RETRIES}
+                                      step={1}
+                                      disabled={sensitiveLocked || isSubmitting}
+                                      value={field.value ?? 0}
+                                      onChange={(event) =>
+                                        field.onChange(
+                                          event.target.value === ''
+                                            ? 0
+                                            : event.target.valueAsNumber
+                                        )
+                                      }
+                                    />
+                                  </FormControl>
+                                  <FormDescription>
+                                    {t(
+                                      'Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.'
+                                    )}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
 
                             <FormField
                               control={form.control}

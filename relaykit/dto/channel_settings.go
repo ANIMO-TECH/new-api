@@ -28,7 +28,10 @@ type ChannelSettings struct {
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
 	HTTP2ConnectionShards int                     `json:"http2_connection_shards,omitempty"`
 	ChatToResponses       *ChannelChatToResponses `json:"chat_completions_to_responses,omitempty"`
+	AffinityRetryCount    int                     `json:"affinity_retry_count,omitempty"`
 }
+
+const MaxChannelAffinityRetries = 10
 
 type ChannelChatToResponses struct {
 	Mode   string   `json:"mode"`

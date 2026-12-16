@@ -529,6 +529,8 @@
     "Auto (Circuit Breaker)": "Авто (Автовыключатель)",
     "Auto assignment order": "Порядок автоматического назначения",
     "Auto Ban": "Автоматическая блокировка",
+    "Channel Affinity Retry Count": "Число повторов при привязке к каналу",
+    "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "Если сработала привязка к каналу, при ошибке 500, 502 или 503 до отправки ответа повторите запрос на этом канале. При 0 сразу используется резервный канал.",
     "Auto detect (default)": "Автоматическое определение (по умолчанию)",
     "Auto Disabled": "Автоматически отключено",
     "Auto group behavior": "Поведение группы auto",
