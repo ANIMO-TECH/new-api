@@ -88,6 +88,10 @@ export interface ChannelSettings {
   proxy?: string
   codex_oauth_token_url?: string
   pass_through_body_enabled?: boolean
+  chat_completions_to_responses?: {
+    mode: 'off' | 'all' | 'selected'
+    models?: string[]
+  }
   system_prompt?: string
   system_prompt_override?: boolean
   http_protocol?: 'auto' | 'http1' | string

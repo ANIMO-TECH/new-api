@@ -5326,6 +5326,13 @@
     "Only applies when maximum attempts is greater than zero.": "Only applies when maximum attempts is greater than zero.",
     "Billing Ratio": "Billing Ratio",
     "Multiplies the model and group price for requests using this channel. Leave blank for 1.00.": "Multiplies the model and group price for requests using this channel. Leave blank for 1.00.",
-    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "Billing ratio must be between 0.01 and 1000 with at most two decimal places"
+    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "Billing ratio must be between 0.01 and 1000 with at most two decimal places",
+    "Chat Completions to Responses": "Chat Completions в Responses",
+    "All available models": "Все доступные модели",
+    "Selected models": "Выбранные модели",
+    "Send compatible requests to the upstream Responses endpoint. Channel tests use this setting too.": "Отправлять подходящие запросы в Responses у провайдера. Тесты канала также используют эту настройку.",
+    "Models using Responses compatibility": "Модели с совместимостью Responses",
+    "Select models": "Выбрать модели",
+    "Select at least one available model": "Выберите хотя бы одну доступную модель"
   }
 }

@@ -5326,6 +5326,13 @@
     "Only applies when maximum attempts is greater than zero.": "Only applies when maximum attempts is greater than zero.",
     "Billing Ratio": "計費倍率",
     "Multiplies the model and group price for requests using this channel. Leave blank for 1.00.": "在模型价格和分组倍率基础上，疊加此管道的計費倍率。留空預設為 1.00。",
-    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "計費倍率須在 0.01 至 1000 之間，最多兩位小数"
+    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "計費倍率須在 0.01 至 1000 之間，最多兩位小数",
+    "Chat Completions to Responses": "Chat Completions 轉 Responses",
+    "All available models": "所有可用模型",
+    "Selected models": "指定模型",
+    "Send compatible requests to the upstream Responses endpoint. Channel tests use this setting too.": "將符合條件的請求送到上游的 Responses 介面。渠道測試也使用此設定。",
+    "Models using Responses compatibility": "啟用 Responses 相容的模型",
+    "Select models": "選擇模型",
+    "Select at least one available model": "請至少選擇一個可用模型"
   }
 }

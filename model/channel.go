@@ -976,6 +976,27 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
 		return err
 	}
+	if setting := channelParams.ChatToResponses; setting != nil {
+		switch setting.Mode {
+		case dto.ChannelChatToResponsesOff, dto.ChannelChatToResponsesAll:
+			if len(setting.Models) != 0 {
+				return fmt.Errorf("a model list is only allowed in selected mode")
+			}
+		case dto.ChannelChatToResponsesSelected:
+			if len(setting.Models) == 0 {
+				return fmt.Errorf("select at least one model for Chat to Responses compatibility")
+			}
+			available := channel.GetModels()
+			for _, model := range setting.Models {
+				if strings.TrimSpace(model) == "" ||
+					(channel.Models != "" && !lo.Contains(available, model)) {
+					return fmt.Errorf("model %q is not available on this channel", model)
+				}
+			}
+		default:
+			return fmt.Errorf("invalid Chat to Responses compatibility mode")
+		}
+	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}
 	if channel.OtherSettings != "" {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, channelOtherSettings)

@@ -9,9 +9,12 @@ License, or (at your option) any later version.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
+import { channelSchema } from '../../types'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
+  buildSettingJSON,
   channelFormSchema,
+  transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
   transformFormDataToUpdatePayload,
 } from '../channel-form'
@@ -62,6 +65,60 @@ describe('Advoo custom channel test request', () => {
       channelFormSchema.safeParse({
         ...form,
         test_request_body: JSON.stringify({ value: 'x'.repeat(65536) }),
+      }).success,
+      false
+    )
+  })
+})
+
+describe('Per-channel Responses compatibility', () => {
+  test('restores a saved selection and only submits advertised models', () => {
+    const original = transformFormDataToCreatePayload(form).channel
+    const editing = transformChannelToFormDefaults(
+      channelSchema.parse({
+        ...original,
+        id: 42,
+        status: 1,
+        created_time: 0,
+        test_time: 0,
+        response_time: 0,
+        other: '',
+        remark: '',
+        balance_updated_time: 0,
+        models: 'agent-advoo,other',
+        setting: JSON.stringify({
+          chat_completions_to_responses: {
+            mode: 'selected',
+            models: ['agent-advoo', 'removed-model'],
+          },
+        }),
+      })
+    )
+
+    assert.equal(editing.chat_to_responses_mode, 'selected')
+    assert.deepEqual(
+      JSON.parse(buildSettingJSON(editing)).chat_completions_to_responses,
+      {
+        mode: 'selected',
+        models: ['agent-advoo'],
+      }
+    )
+  })
+
+  test('all models needs no selection and off removes the channel setting', () => {
+    const all = JSON.parse(
+      buildSettingJSON({ ...form, chat_to_responses_mode: 'all' })
+    )
+    const off = JSON.parse(
+      buildSettingJSON({ ...form, chat_to_responses_mode: 'off' })
+    )
+    assert.deepEqual(all.chat_completions_to_responses, { mode: 'all' })
+    assert.equal(off.chat_completions_to_responses, undefined)
+    assert.equal(
+      channelFormSchema.safeParse({
+        ...form,
+        chat_to_responses_mode: 'selected',
+        chat_to_responses_models: [],
       }).success,
       false
     )

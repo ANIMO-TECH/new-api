@@ -924,6 +924,13 @@ export function ChannelMutateDrawer({
     [currentModels]
   )
 
+  const responsesCompatibilityMode = form.watch('chat_to_responses_mode')
+  const responsesCompatibilityOptions = [
+    { value: 'off', label: t('Disabled') },
+    { value: 'all', label: t('All available models') },
+    { value: 'selected', label: t('Selected models') },
+  ] as const
+
   const currentTypeLabel = useMemo(
     () =>
       CHANNEL_TYPE_OPTIONS.find((option) => option.value === currentType)
@@ -3369,6 +3376,83 @@ export function ChannelMutateDrawer({
                                 </FormItem>
                               )}
                             />
+
+                            <Separator className='my-4' />
+
+                            <div className='space-y-3'>
+                              <FormField
+                                control={form.control}
+                                name='chat_to_responses_mode'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>
+                                      {t('Chat Completions to Responses')}
+                                    </FormLabel>
+                                    <FormControl>
+                                      <Select
+                                        items={responsesCompatibilityOptions}
+                                        value={field.value ?? 'off'}
+                                        onValueChange={field.onChange}
+                                      >
+                                        <SelectTrigger>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          {responsesCompatibilityOptions.map(
+                                            ({ value, label }) => (
+                                              <SelectItem
+                                                key={value}
+                                                value={value}
+                                              >
+                                                {label}
+                                              </SelectItem>
+                                            )
+                                          )}
+                                        </SelectContent>
+                                      </Select>
+                                    </FormControl>
+                                    <FormDescription>
+                                      {t(
+                                        'Send compatible requests to the upstream Responses endpoint. Channel tests use this setting too.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                              {responsesCompatibilityMode === 'selected' && (
+                                <FormField
+                                  control={form.control}
+                                  name='chat_to_responses_models'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t(
+                                          'Models using Responses compatibility'
+                                        )}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <MultiSelect
+                                          options={currentModelsArray.map(
+                                            (model) => ({
+                                              value: model,
+                                              label: model,
+                                            })
+                                          )}
+                                          selected={(field.value ?? []).filter(
+                                            (model) =>
+                                              currentModelsArray.includes(model)
+                                          )}
+                                          onChange={field.onChange}
+                                          placeholder={t('Select models')}
+                                        />
+                                      </FormControl>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
+                            </div>
 
                             <Separator className='my-4' />
 

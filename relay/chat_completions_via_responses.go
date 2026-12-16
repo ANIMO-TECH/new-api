@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -67,6 +68,41 @@ func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, requ
 		}, contents...)
 		request.Messages[i].Content = contents
 		return
+	}
+}
+
+// UsesChannelResponses resolves the outbound protocol after the channel has been selected.
+func UsesChannelResponses(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil ||
+		model_setting.GetGlobalSettings().PassThroughRequestEnabled ||
+		info.ChannelSetting.PassThroughBodyEnabled {
+		return false
+	}
+	if info.RelayMode != relayconstant.RelayModeChatCompletions && info.RelayFormat != types.RelayFormatClaude {
+		return false
+	}
+	return info.ChannelSetting.ChatToResponses.Matches(info.OriginModelName)
+}
+
+// ForwardViaChannelResponses forwards a compatible request without recording a charge.
+// Callers record usage through their respective relay or channel-test path.
+func ForwardViaChannelResponses(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request dto.Request) (*dto.Usage, *types.NewAPIError) {
+	switch req := request.(type) {
+	case *dto.GeneralOpenAIRequest:
+		applySystemPromptIfNeeded(c, info, req)
+		return chatCompletionsViaResponses(c, info, adaptor, req)
+	case *dto.ClaudeRequest:
+		result, err := service.ConvertRequest(c, info, types.RelayFormatOpenAI, req)
+		if err != nil {
+			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		chatRequest, ok := result.Value.(*dto.GeneralOpenAIRequest)
+		if !ok {
+			return nil, types.NewError(fmt.Errorf("expected OpenAI chat completions request, got %T", result.Value), types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		return chatCompletionsViaResponses(c, info, adaptor, chatRequest)
+	default:
+		return nil, types.NewError(fmt.Errorf("unsupported request for Responses conversion: %T", request), types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 }
 

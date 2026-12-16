@@ -24,7 +24,7 @@ import {
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
-import type { Channel } from '../types'
+import type { Channel, ChannelSettings } from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -313,6 +313,8 @@ export const channelFormSchema = z
     http_protocol: z.enum(['auto', 'http1']).optional(),
     http2_connection_shards: z.number().int().optional(),
     pass_through_body_enabled: z.boolean().optional(),
+    chat_to_responses_mode: z.enum(['off', 'all', 'selected']).optional(),
+    chat_to_responses_models: z.array(z.string()).optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -428,6 +430,21 @@ export const channelFormSchema = z
       )
     }
 
+    if (data.chat_to_responses_mode === 'selected') {
+      const available = parseModels(data.models)
+      if (
+        !data.chat_to_responses_models?.some((model) =>
+          available.includes(model)
+        )
+      ) {
+        addRequiredIssue(
+          ctx,
+          'chat_to_responses_models',
+          'Select at least one available model'
+        )
+      }
+    }
+
     const protocol = normalizeHttpProtocol(data.http_protocol)
     const shards = data.http2_connection_shards ?? 1
     if (shards < 1 || shards > MAX_HTTP2_CONNECTION_SHARDS) {
@@ -488,6 +505,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
   pass_through_body_enabled: false,
+  chat_to_responses_mode: 'off',
+  chat_to_responses_models: [],
   system_prompt: '',
   system_prompt_override: false,
   // Type-specific settings
@@ -530,13 +549,18 @@ export function transformChannelToFormDefaults(
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
     pass_through_body_enabled: false,
+    chat_to_responses_mode: 'off' as NonNullable<
+      ChannelFormValues['chat_to_responses_mode']
+    >,
+    chat_to_responses_models: [] as string[],
     system_prompt: '',
     system_prompt_override: false,
   }
 
   if (channel.setting) {
     try {
-      const parsed = JSON.parse(channel.setting)
+      const parsed: ChannelSettings = JSON.parse(channel.setting)
+      const compatibility = parsed.chat_completions_to_responses
       const protocol = normalizeHttpProtocol(parsed.http_protocol)
       const shards = normalizeHttp2ConnectionShards(
         parsed.http2_connection_shards
@@ -550,6 +574,8 @@ export function transformChannelToFormDefaults(
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
+        chat_to_responses_mode: compatibility?.mode ?? 'off',
+        chat_to_responses_models: compatibility?.models ?? [],
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
       }
@@ -687,6 +713,18 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     protocol === HTTP_PROTOCOL_HTTP1
       ? 1
       : normalizeHttp2ConnectionShards(formData.http2_connection_shards)
+
+  if (formData.chat_to_responses_mode === 'all') {
+    settingObj.chat_completions_to_responses = { mode: 'all' }
+  } else if (formData.chat_to_responses_mode === 'selected') {
+    const available = parseModels(formData.models)
+    settingObj.chat_completions_to_responses = {
+      mode: 'selected',
+      models: formData.chat_to_responses_models?.filter((model) =>
+        available.includes(model)
+      ),
+    }
+  }
 
   // Omit defaults so unchanged channels keep equivalent JSON.
   if (protocol === HTTP_PROTOCOL_HTTP1) {

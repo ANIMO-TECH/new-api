@@ -5326,6 +5326,13 @@
     "Only applies when maximum attempts is greater than zero.": "Only applies when maximum attempts is greater than zero.",
     "Billing Ratio": "Billing Ratio",
     "Multiplies the model and group price for requests using this channel. Leave blank for 1.00.": "Multiplies the model and group price for requests using this channel. Leave blank for 1.00.",
-    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "Billing ratio must be between 0.01 and 1000 with at most two decimal places"
+    "Billing ratio must be between 0.01 and 1000 with at most two decimal places": "Billing ratio must be between 0.01 and 1000 with at most two decimal places",
+    "Chat Completions to Responses": "Chat Completions から Responses へ",
+    "All available models": "利用可能な全モデル",
+    "Selected models": "指定モデル",
+    "Send compatible requests to the upstream Responses endpoint. Channel tests use this setting too.": "対象リクエストを上流の Responses エンドポイントに送信します。チャネルのテストにも適用されます。",
+    "Models using Responses compatibility": "Responses 互換を適用するモデル",
+    "Select models": "モデルを選択",
+    "Select at least one available model": "利用可能なモデルを 1 つ以上選択してください"
   }
 }

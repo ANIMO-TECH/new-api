@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,7 +26,33 @@ type ChannelSettings struct {
 	HTTPProtocol string `json:"http_protocol,omitempty"`
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
-	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
+	HTTP2ConnectionShards int                     `json:"http2_connection_shards,omitempty"`
+	ChatToResponses       *ChannelChatToResponses `json:"chat_completions_to_responses,omitempty"`
+}
+
+type ChannelChatToResponses struct {
+	Mode   string   `json:"mode"`
+	Models []string `json:"models,omitempty"`
+}
+
+const (
+	ChannelChatToResponsesOff      = "off"
+	ChannelChatToResponsesAll      = "all"
+	ChannelChatToResponsesSelected = "selected"
+)
+
+func (s *ChannelChatToResponses) Matches(model string) bool {
+	if s == nil || model == "" {
+		return false
+	}
+	switch s.Mode {
+	case ChannelChatToResponsesAll:
+		return true
+	case ChannelChatToResponsesSelected:
+		return slices.Contains(s.Models, model)
+	default:
+		return false
+	}
 }
 
 // MaxChannelBillingRatio bounds administrator-configured billing multipliers.
