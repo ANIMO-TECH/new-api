@@ -94,6 +94,7 @@ export function isOptionalCodexOAuthTokenURL(
 export const HTTP_PROTOCOL_AUTO = 'auto'
 export const HTTP_PROTOCOL_HTTP1 = 'http1'
 export const MAX_HTTP2_CONNECTION_SHARDS = 8
+export const DEFAULT_CHANNEL_AFFINITY_RETRIES = 1
 export const MAX_CHANNEL_AFFINITY_RETRIES = 10
 
 export function normalizeHttpProtocol(
@@ -511,7 +512,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   codex_oauth_token_url: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
-  affinity_retry_count: 0,
+  affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
   pass_through_body_enabled: false,
   chat_to_responses_mode: 'off',
   chat_to_responses_models: [],
@@ -556,7 +557,7 @@ export function transformChannelToFormDefaults(
     billing_ratio: undefined as number | undefined,
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
-    affinity_retry_count: 0,
+    affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
     pass_through_body_enabled: false,
     chat_to_responses_mode: 'off' as NonNullable<
       ChannelFormValues['chat_to_responses_mode']
@@ -582,7 +583,8 @@ export function transformChannelToFormDefaults(
         billing_ratio: parsed.billing_ratio ?? undefined,
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
-        affinity_retry_count: parsed.affinity_retry_count ?? 0,
+        affinity_retry_count:
+          parsed.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         chat_to_responses_mode: compatibility?.mode ?? 'off',
         chat_to_responses_models: compatibility?.models ?? [],
@@ -717,7 +719,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   if (formData.billing_ratio != null && formData.billing_ratio !== 1) {
     settingObj.billing_ratio = formData.billing_ratio
   }
-  if (formData.affinity_retry_count) {
+  if (
+    formData.affinity_retry_count != null &&
+    formData.affinity_retry_count !== DEFAULT_CHANNEL_AFFINITY_RETRIES
+  ) {
     settingObj.affinity_retry_count = formData.affinity_retry_count
   }
 
