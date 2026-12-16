@@ -976,6 +976,9 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
 		return err
 	}
+	if channelParams.AffinityRetryCount < 0 || channelParams.AffinityRetryCount > dto.MaxChannelAffinityRetries {
+		return fmt.Errorf("affinity_retry_count must be between 0 and %d", dto.MaxChannelAffinityRetries)
+	}
 	if setting := channelParams.ChatToResponses; setting != nil {
 		switch setting.Mode {
 		case dto.ChannelChatToResponsesOff, dto.ChannelChatToResponsesAll:

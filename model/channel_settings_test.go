@@ -22,6 +22,20 @@ func TestChannelValidateSettingsChecksCodexOAuthTokenURL(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsChecksAffinityRetryCount(t *testing.T) {
+	channel := &Channel{}
+	require.NoError(t, channel.ValidateSettings())
+	for _, count := range []int{1, dto.MaxChannelAffinityRetries} {
+		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: count})
+		require.NoError(t, channel.ValidateSettings())
+		require.Equal(t, count, channel.GetSetting().AffinityRetryCount)
+	}
+	for _, count := range []int{-1, dto.MaxChannelAffinityRetries + 1} {
+		channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: count})
+		require.ErrorContains(t, channel.ValidateSettings(), "affinity_retry_count")
+	}
+}
+
 func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	tests := []struct {
 		name    string

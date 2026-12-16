@@ -529,6 +529,8 @@
     "Auto (Circuit Breaker)": "Tự động (Bộ ngắt mạch)",
     "Auto assignment order": "Thứ tự gán tự động",
     "Auto Ban": "Cấm tự động",
+    "Channel Affinity Retry Count": "Số lần thử lại khi gắn với kênh",
+    "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "Khi yêu cầu được gắn với kênh, thử lại kênh này nếu gặp lỗi 500, 502 hoặc 503 trước khi gửi phản hồi. Đặt 0 để chuyển ngay sang kênh dự phòng.",
     "Auto detect (default)": "Tự động phát hiện (mặc định)",
     "Auto Disabled": "Vô hiệu hóa tự động",
     "Auto group behavior": "Cách hoạt động của nhóm auto",

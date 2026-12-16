@@ -529,6 +529,8 @@
     "Auto (Circuit Breaker)": "Auto (Circuit Breaker)",
     "Auto assignment order": "Auto assignment order",
     "Auto Ban": "Auto Ban",
+    "Channel Affinity Retry Count": "Channel Affinity Retry Count",
+    "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.",
     "Auto detect (default)": "Auto detect (default)",
     "Auto Disabled": "Auto Disabled",
     "Auto group behavior": "Auto group behavior",

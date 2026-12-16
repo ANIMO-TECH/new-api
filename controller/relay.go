@@ -190,15 +190,22 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	var affinityRetryChannel *model.Channel
+	affinityRetriesUsed := 0
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
-		relayInfo.RetryIndex = retryParam.GetRetry()
-		channel, channelErr := getChannel(c, relayInfo, retryParam)
-		if channelErr != nil {
-			logger.LogError(c, channelErr.Error())
-			newAPIError = channelErr
-			break
+		relayInfo.RetryIndex = retryParam.GetRetry() + affinityRetriesUsed
+		channel := affinityRetryChannel
+		if channel == nil {
+			var channelErr *types.NewAPIError
+			channel, channelErr = getChannel(c, relayInfo, retryParam)
+			if channelErr != nil {
+				logger.LogError(c, channelErr.Error())
+				newAPIError = channelErr
+				break
+			}
 		}
+		affinityRetryChannel = nil
 		addUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
@@ -242,7 +249,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
+		retryAffinityChannel := shouldRetryAffinityChannel(c, relayInfo, channel.Id, affinityRetriesUsed, newAPIError)
+		allowAutoBan := channel.GetAutoBan() && !retryAffinityChannel
+		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), allowAutoBan), newAPIError)
+
+		if retryAffinityChannel {
+			affinityRetryChannel = channel
+			affinityRetriesUsed++
+			// Same-channel attempts leave the cross-channel retry budget available.
+			retryParam.ResetRetryNextTry()
+			continue
+		}
 
 		if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
 			break
@@ -331,6 +348,22 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	}
 	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
 	return channel, nil
+}
+
+func shouldRetryAffinityChannel(c *gin.Context, info *relaycommon.RelayInfo, channelID, used int, err *types.NewAPIError) bool {
+	if info.ChannelMeta == nil ||
+		used >= min(info.ChannelSetting.AffinityRetryCount, dto.MaxChannelAffinityRetries) ||
+		!service.IsChannelSelectedByAffinity(c, channelID) ||
+		c.Writer.Written() || c.Request.Context().Err() != nil ||
+		types.IsSkipRetryError(err) || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
+		return false
+	}
+	switch err.StatusCode {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable:
+		return shouldRetry(c, err, 1)
+	default:
+		return false
+	}
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
