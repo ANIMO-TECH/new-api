@@ -29,7 +29,6 @@ type ChannelAffinityRule struct {
 
 type ChannelAffinitySetting struct {
 	Enabled               bool                  `json:"enabled"`
-	SwitchOnSuccess       bool                  `json:"switch_on_success"`
 	KeepOnChannelDisabled bool                  `json:"keep_on_channel_disabled"`
 	MaxEntries            int                   `json:"max_entries"`
 	DefaultTTLSeconds     int                   `json:"default_ttl_seconds"`
@@ -111,7 +110,6 @@ func buildCodexPassHeaderTemplate() map[string]interface{} {
 
 var channelAffinitySetting = ChannelAffinitySetting{
 	Enabled:               true,
-	SwitchOnSuccess:       true,
 	KeepOnChannelDisabled: false,
 	MaxEntries:            100_000,
 	DefaultTTLSeconds:     3600,

@@ -84,7 +84,6 @@ const defaultModelSettings: ModelSettings = {
   'health_probe_setting.notify_on_recovery': true,
   'health_probe_setting.notify_on_exhausted': true,
   'channel_affinity_setting.enabled': false,
-  'channel_affinity_setting.switch_on_success': true,
   'channel_affinity_setting.keep_on_channel_disabled': false,
   'channel_affinity_setting.max_entries': 100000,
   'channel_affinity_setting.default_ttl_seconds': 3600,
