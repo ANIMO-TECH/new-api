@@ -974,6 +974,9 @@ func (channel *Channel) ValidateSettings() error {
 	if count := channelParams.AffinityRetryCount; count != nil && (*count < 0 || *count > dto.MaxChannelAffinityRetries) {
 		return fmt.Errorf("affinity_retry_count must be between 0 and %d", dto.MaxChannelAffinityRetries)
 	}
+	if channelParams.UpstreamAffinityKeyWindowMinutes < 0 {
+		return fmt.Errorf("upstream_affinity_key_window_minutes must be non-negative")
+	}
 	if err := channelParams.ChannelAffinity.Validate(); err != nil {
 		return err
 	}

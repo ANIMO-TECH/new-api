@@ -530,6 +530,8 @@
     "Auto assignment order": "Ordre d'affectation automatique",
     "Auto Ban": "Bannissement automatique",
     "Channel Affinity Retry Count": "Nombre de tentatives en cas d’affinité de canal",
+    "Dynamic upstream affinity key (minutes)": "Fenêtre de la clé d’affinité en amont (minutes)",
+    "Append a time-window suffix to the upstream prompt_cache_key. Set 0 to disable.": "Ajoute un suffixe temporel au champ prompt_cache_key envoyé en amont. Réglez sur 0 pour désactiver cette option.",
     "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "Si l’affinité de canal est active, réessayez ce canal après une erreur 500, 502 ou 503 survenue avant l’envoi de la réponse. Avec 0, passez immédiatement au canal de secours.",
     "Auto detect (default)": "Détection automatique (par défaut)",
     "Auto Disabled": "Désactivé automatiquement",

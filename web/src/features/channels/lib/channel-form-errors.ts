@@ -33,6 +33,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'auto_ban',
   'health_policy',
   'affinity_retry_count',
+  'upstream_affinity_key_window_minutes',
   'tag',
   'remark',
   'param_override',

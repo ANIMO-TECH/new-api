@@ -363,6 +363,10 @@ func (r replayableBodyReader) NewReader() (io.ReadCloser, error) {
 	return r.storage.NewReader()
 }
 
+func (r replayableBodyReader) Bytes() ([]byte, error) {
+	return r.storage.Bytes()
+}
+
 // NewReplayableBodyReader exposes the replay capabilities of storage without
 // exposing io.Closer. This keeps ownership of the storage lifecycle with the
 // caller instead of allowing net/http to close it as the request body.

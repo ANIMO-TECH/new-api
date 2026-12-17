@@ -19,10 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { channelSchema } from '../../types'
+
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   buildSettingJSON,
   channelFormSchema,
+  transformChannelToFormDefaults,
+  transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
 } from '../channel-form'
 
 const affinity = {
@@ -67,4 +72,50 @@ test('turning affinity on requires a session field and a positive duration', () 
     result.error.issues.map((issue) => issue.path.join('.')),
     ['channel_affinity.key_name', 'channel_affinity.ttl_seconds']
   )
+})
+
+test('saves and reloads a non-divisor upstream window with channel affinity disabled', () => {
+  const configured = channelFormSchema.parse({
+    ...form,
+    upstream_affinity_key_window_minutes: 70,
+  })
+  const created = transformFormDataToCreatePayload(configured).channel
+  const stored = channelSchema.parse({
+    ...created,
+    id: 42,
+    status: 1,
+    created_time: 0,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+    other: '',
+    remark: '',
+  })
+  const edited = transformChannelToFormDefaults(stored)
+
+  assert.equal(edited.upstream_affinity_key_window_minutes, 70)
+  assert.equal(edited.channel_affinity?.enabled, false)
+
+  const update = transformFormDataToUpdatePayload(
+    { ...edited, upstream_affinity_key_window_minutes: 0 },
+    stored.id
+  )
+  const updatedSettings = JSON.parse(update.setting ?? '{}')
+  assert.equal(updatedSettings.upstream_affinity_key_window_minutes, undefined)
+  assert.equal(updatedSettings.channel_affinity.enabled, false)
+})
+
+test('rejects negative and fractional upstream affinity windows', () => {
+  for (const minutes of [-1, 1.5]) {
+    const result = channelFormSchema.safeParse({
+      ...form,
+      upstream_affinity_key_window_minutes: minutes,
+    })
+    assert.equal(result.success, false)
+    if (!result.success) {
+      assert.deepEqual(result.error.issues[0].path, [
+        'upstream_affinity_key_window_minutes',
+      ])
+    }
+  }
 })

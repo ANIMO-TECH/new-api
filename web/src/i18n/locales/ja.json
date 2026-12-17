@@ -530,6 +530,8 @@
     "Auto assignment order": "自動割り当て順序",
     "Auto Ban": "自動BAN",
     "Channel Affinity Retry Count": "チャネルアフィニティの再試行回数",
+    "Dynamic upstream affinity key (minutes)": "上流アフィニティキーの切り替え間隔（分）",
+    "Append a time-window suffix to the upstream prompt_cache_key. Set 0 to disable.": "上流の prompt_cache_key に時間枠のサフィックスを追加します。0 を指定すると無効になります。",
     "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "チャネルアフィニティに一致した場合、応答の送信前に 500、502、503 が発生したら同じチャネルで再試行します。0 の場合は直ちに別のチャネルに切り替えます。",
     "Auto detect (default)": "自動検出 (デフォルト)",
     "Auto Disabled": "自動無効化",

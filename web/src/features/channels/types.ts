@@ -84,6 +84,7 @@ export type Channel = z.infer<typeof channelSchema>
 export interface ChannelSettings {
   billing_ratio?: number
   affinity_retry_count?: number
+  upstream_affinity_key_window_minutes?: number
   disable_channel_affinity?: boolean
   channel_affinity?: ChannelAffinityPolicy
   request_override_rules?: Record<string, unknown>[]

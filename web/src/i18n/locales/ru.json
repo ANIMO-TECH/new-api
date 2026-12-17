@@ -530,6 +530,8 @@
     "Auto assignment order": "Порядок автоматического назначения",
     "Auto Ban": "Автоматическая блокировка",
     "Channel Affinity Retry Count": "Число повторов при привязке к каналу",
+    "Dynamic upstream affinity key (minutes)": "Окно смены ключа привязки (минуты)",
+    "Append a time-window suffix to the upstream prompt_cache_key. Set 0 to disable.": "Добавляет суффикс временного окна к prompt_cache_key, отправляемому провайдеру. Значение 0 отключает эту функцию.",
     "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "Если сработала привязка к каналу, при ошибке 500, 502 или 503 до отправки ответа повторите запрос на этом канале. При 0 сразу используется резервный канал.",
     "Auto detect (default)": "Автоматическое определение (по умолчанию)",
     "Auto Disabled": "Автоматически отключено",

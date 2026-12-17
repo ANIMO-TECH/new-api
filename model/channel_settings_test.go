@@ -38,6 +38,19 @@ func TestChannelValidateSettingsChecksAffinityRetryCount(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsChecksUpstreamAffinityKeyWindow(t *testing.T) {
+	channel := &Channel{}
+	require.NoError(t, channel.ValidateSettings())
+	require.Zero(t, channel.GetSetting().UpstreamAffinityKeyWindowMinutes)
+
+	channel.SetSetting(dto.ChannelSettings{UpstreamAffinityKeyWindowMinutes: 70})
+	require.NoError(t, channel.ValidateSettings())
+	require.Equal(t, 70, channel.GetSetting().UpstreamAffinityKeyWindowMinutes)
+
+	channel.SetSetting(dto.ChannelSettings{UpstreamAffinityKeyWindowMinutes: -1})
+	require.ErrorContains(t, channel.ValidateSettings(), "upstream_affinity_key_window_minutes")
+}
+
 func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	tests := []struct {
 		name    string

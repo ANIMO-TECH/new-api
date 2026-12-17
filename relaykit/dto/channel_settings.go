@@ -33,6 +33,8 @@ type ChannelSettings struct {
 	RequestOverrideRules   []ChannelRequestOverrideRule `json:"request_override_rules,omitempty"`
 	ChannelAffinity        *ChannelAffinityPolicy       `json:"channel_affinity,omitempty"`
 	HealthPolicy           *ChannelHealthPolicy         `json:"health_policy,omitempty"`
+
+	UpstreamAffinityKeyWindowMinutes int `json:"upstream_affinity_key_window_minutes,omitempty"`
 }
 
 const (

@@ -463,6 +463,7 @@ export const channelFormSchema = z
     pass_through_body_enabled: z.boolean().optional(),
     disable_channel_affinity: z.boolean().optional(),
     channel_affinity: channelAffinityPolicySchema.optional(),
+    upstream_affinity_key_window_minutes: z.number().int().nonnegative().optional(),
     request_override_rules_json: z.string().refine((value) => {
       if (!value.trim()) return true
       try {
@@ -680,6 +681,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
   disable_channel_affinity: false,
   channel_affinity: DEFAULT_CHANNEL_AFFINITY_POLICY,
+  upstream_affinity_key_window_minutes: 0,
   pass_through_body_enabled: false,
   chat_to_responses_mode: 'off',
   chat_to_responses_models: [],
@@ -727,6 +729,7 @@ export function transformChannelToFormDefaults(
     affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
     disable_channel_affinity: false,
     channel_affinity: DEFAULT_CHANNEL_AFFINITY_POLICY as ChannelAffinityPolicy,
+    upstream_affinity_key_window_minutes: 0,
     request_override_rules_json: '',
     health_policy: undefined as ChannelFormValues['health_policy'],
     pass_through_body_enabled: false,
@@ -758,6 +761,8 @@ export function transformChannelToFormDefaults(
           parsed.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES,
         disable_channel_affinity: parsed.disable_channel_affinity ?? false,
         channel_affinity: parsed.channel_affinity ?? DEFAULT_CHANNEL_AFFINITY_POLICY,
+        upstream_affinity_key_window_minutes:
+          parsed.upstream_affinity_key_window_minutes ?? 0,
         request_override_rules_json: parsed.request_override_rules?.length
           ? JSON.stringify(parsed.request_override_rules, null, 2)
           : '',
@@ -942,6 +947,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       ...(originalSettings.channel_affinity || DEFAULT_CHANNEL_AFFINITY_POLICY),
       enabled: false,
     }
+  }
+  const upstreamWindowMinutes = formData.upstream_affinity_key_window_minutes
+  if (upstreamWindowMinutes) {
+    settingObj.upstream_affinity_key_window_minutes = upstreamWindowMinutes
   }
   if (formData.health_policy) {
     const { ignored_status_code_input: ignoredStatusInput, ...policy } =

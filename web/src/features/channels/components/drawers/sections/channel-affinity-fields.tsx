@@ -148,6 +148,34 @@ export function ChannelAffinityFields({ disabled }: { disabled: boolean }) {
           />
         </>
       )}
+      <FormField
+        control={control}
+        name='upstream_affinity_key_window_minutes'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Dynamic upstream affinity key (minutes)')}</FormLabel>
+            <FormControl>
+              <Input
+                {...field}
+                type='number'
+                min={0}
+                step={1}
+                value={field.value ?? 0}
+                onChange={(event) =>
+                  field.onChange(Number(event.currentTarget.value))
+                }
+                disabled={disabled}
+              />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Append a time-window suffix to the upstream prompt_cache_key. Set 0 to disable.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
     </fieldset>
   )
 }

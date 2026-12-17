@@ -296,6 +296,7 @@ const SENSITIVE_FORM_FIELDS = [
   'billing_ratio',
   'affinity_retry_count',
   'channel_affinity',
+  'upstream_affinity_key_window_minutes',
   'health_policy',
   'http_protocol',
   'http2_connection_shards',
@@ -350,6 +351,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.priority ||
     values.weight ||
     values.channel_affinity?.enabled ||
+    values.upstream_affinity_key_window_minutes ||
     values.health_policy ||
     (values.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
@@ -762,6 +764,9 @@ export function ChannelMutateDrawer({
   const currentHealthPolicy = form.watch('health_policy')
   const currentAffinityRetryCount = form.watch('affinity_retry_count')
   const currentChannelAffinityEnabled = form.watch('channel_affinity.enabled')
+  const currentUpstreamAffinityKeyWindow = form.watch(
+    'upstream_affinity_key_window_minutes'
+  )
   const currentTag = form.watch('tag')
   const currentRemark = form.watch('remark')
   const currentStatusCodeMapping = form.watch('status_code_mapping')
@@ -1036,6 +1041,7 @@ export function ChannelMutateDrawer({
     currentPriority ||
     currentWeight ||
     currentChannelAffinityEnabled ||
+    currentUpstreamAffinityKeyWindow ||
     (currentAffinityRetryCount ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     currentTestModel?.trim()

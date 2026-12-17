@@ -547,6 +547,8 @@
     "Auto assignment order": "自動分配順序",
     "Auto Ban": "自動封鎖",
     "Channel Affinity Retry Count": "親和重試次數",
+    "Dynamic upstream affinity key (minutes)": "動態上游親和鍵視窗（分鐘）",
+    "Append a time-window suffix to the upstream prompt_cache_key. Set 0 to disable.": "為傳送至上游的 prompt_cache_key 加上時間視窗後綴。設為 0 可關閉。",
     "Retry this channel on a 500, 502, or 503 before any response is sent when channel affinity matched. Set 0 to use channel fallback immediately.": "命中渠道親和時，若在傳送回應前遇到 500、502 或 503，先重試該渠道。填 0 時立即改用備援渠道。",
     "Auto detect (default)": "自動偵測（預設）",
     "Auto Disabled": "自動停用",
