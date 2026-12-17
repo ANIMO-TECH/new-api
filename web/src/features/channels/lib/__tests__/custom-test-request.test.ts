@@ -136,6 +136,8 @@ describe('Channel affinity settings', () => {
       test_time: 0,
       response_time: 0,
       balance_updated_time: 0,
+      other: '',
+      remark: '',
       setting,
     })
     const editing = transformChannelToFormDefaults(channel)
