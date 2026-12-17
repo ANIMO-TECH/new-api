@@ -55,6 +55,10 @@ func RegisterChannelHealthProbe(channelID int, usingKey string, initialDelaySeco
 	if strings.TrimSpace(usingKey) == "" {
 		return errors.New("health probe target key is empty")
 	}
+	return saveChannelHealthProbe(DB, channelID, ChannelKeyFingerprint(usingKey), initialDelaySeconds)
+}
+
+func saveChannelHealthProbe(db *gorm.DB, channelID int, fingerprint string, initialDelaySeconds int64) error {
 	if initialDelaySeconds < 1 {
 		initialDelaySeconds = 1
 	}
@@ -64,8 +68,7 @@ func RegisterChannelHealthProbe(channelID int, usingKey string, initialDelaySeco
 	}
 	now := common.GetTimestamp()
 	state := ChannelHealthProbeState{}
-	fingerprint := ChannelKeyFingerprint(usingKey)
-	err = DB.Where("channel_id = ? AND key_fingerprint = ?", channelID, fingerprint).First(&state).Error
+	err = db.Where("channel_id = ? AND key_fingerprint = ?", channelID, fingerprint).First(&state).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
@@ -78,11 +81,11 @@ func RegisterChannelHealthProbe(channelID int, usingKey string, initialDelaySeco
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		}
-		return DB.Create(&state).Error
+		return db.Create(&state).Error
 	}
 	// A fresh real-request disable starts a new generation and invalidates any
 	// in-flight result from the previous recovery cycle.
-	return DB.Model(&state).Updates(map[string]any{
+	return db.Model(&state).Updates(map[string]any{
 		"generation":           generation,
 		"consecutive_failures": 0,
 		"probe_attempts":       0,
@@ -130,20 +133,35 @@ func EnsureAutoDisabledChannelHealthProbes(initialDelaySeconds int64) error {
 }
 
 func ListDueChannelHealthProbes(now int64, limit int) ([]*ChannelHealthProbeState, error) {
+	return listDueChannelHealthProbes(now, limit, false)
+}
+
+func ListDueChannelPolicyProbes(now int64, limit int) ([]*ChannelHealthProbeState, error) {
+	return listDueChannelHealthProbes(now, limit, true)
+}
+
+func listDueChannelHealthProbes(now int64, limit int, channelPolicyOnly bool) ([]*ChannelHealthProbeState, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	var states []*ChannelHealthProbeState
-	err := DB.Where("next_probe_at > 0 AND next_probe_at <= ?", now).
-		Order("next_probe_at asc, id asc").Limit(limit).Find(&states).Error
+	query := DB.Where("next_probe_at > 0 AND next_probe_at <= ?", now)
+	if channelPolicyOnly {
+		query = query.Where("key_fingerprint = ?", channelPolicyProbe)
+	}
+	err := query.Order("next_probe_at asc, id asc").Limit(limit).Find(&states).Error
 	return states, err
 }
 
 func HasDueChannelHealthProbe(now int64) bool {
 	var count int64
 	return DB.Model(&ChannelHealthProbeState{}).
-		Where("next_probe_at > 0 AND next_probe_at <= ?", now).
+		Where("next_probe_at > 0 AND next_probe_at <= ? AND key_fingerprint = ?", now, channelPolicyProbe).
 		Limit(1).Count(&count).Error == nil && count > 0
+}
+
+func (state *ChannelHealthProbeState) IsChannelPolicy() bool {
+	return state != nil && state.KeyFingerprint == channelPolicyProbe
 }
 
 func ResolveChannelHealthProbeTarget(state *ChannelHealthProbeState) (*Channel, string, bool, error) {
@@ -155,6 +173,23 @@ func ResolveChannelHealthProbeTarget(state *ChannelHealthProbeState) (*Channel, 
 		return nil, "", false, err
 	}
 	keys := channelHealthProbeKeys(channel)
+	if state.IsChannelPolicy() {
+		policy, err := channelHealthPolicy(channel)
+		if err != nil || policy == nil || !channel.GetAutoBan() ||
+			channel.Status != common.ChannelStatusAutoDisabled {
+			return channel, "", false, err
+		}
+		if delay, err := policy.RecoveryDelayBeforeRound(0); err != nil || delay == 0 {
+			return channel, "", false, err
+		}
+		for index, key := range keys {
+			status, configured := channel.ChannelInfo.MultiKeyStatusList[index]
+			if !channel.ChannelInfo.IsMultiKey || !configured || status == common.ChannelStatusEnabled {
+				return channel, key, true, nil
+			}
+		}
+		return channel, "", false, nil
+	}
 	for _, key := range keys {
 		if ChannelKeyFingerprint(key) != state.KeyFingerprint {
 			continue

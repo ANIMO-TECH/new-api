@@ -20,6 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
+  Activity,
   AlertCircle,
   Boxes,
   CheckCircle2,
@@ -193,6 +194,7 @@ import {
   ChannelEditorLoadingState,
   ChannelModelsSection,
 } from './sections'
+import { ChannelHealthPolicyFields } from './sections/channel-health-policy-fields'
 
 type ChannelMutateDrawerProps = {
   open: boolean
@@ -257,6 +259,7 @@ const CHANNEL_EDITOR_MAIN_SECTION_IDS = [
 ]
 const ADVANCED_SETTINGS_SECTION_IDS = {
   routingStrategy: 'channel-section-advanced-routing-strategy',
+  healthPolicy: 'channel-section-advanced-health-policy',
   internalNotes: 'channel-section-advanced-internal-notes',
   overrideRules: 'channel-section-advanced-override-rules',
   extraSettings: 'channel-section-advanced-extra-settings',
@@ -291,6 +294,7 @@ const SENSITIVE_FORM_FIELDS = [
   'billing_ratio',
   'affinity_retry_count',
   'disable_channel_affinity',
+  'health_policy',
   'http_protocol',
   'http2_connection_shards',
   'pass_through_body_enabled',
@@ -343,6 +347,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.priority ||
     values.weight ||
     values.disable_channel_affinity ||
+    values.health_policy ||
     (values.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     values.proxy?.trim() ||
@@ -748,7 +753,10 @@ export function ChannelMutateDrawer({
   const currentPriority = form.watch('priority')
   const currentWeight = form.watch('weight')
   const currentTestModel = form.watch('test_model')
+  const currentTestEndpointType = form.watch('test_endpoint_type')
+  const currentTestRequestBody = form.watch('test_request_body')
   const currentAutoBan = form.watch('auto_ban')
+  const currentHealthPolicy = form.watch('health_policy')
   const currentAffinityRetryCount = form.watch('affinity_retry_count')
   const currentDisableChannelAffinity = form.watch('disable_channel_affinity')
   const currentTag = form.watch('tag')
@@ -1026,8 +1034,12 @@ export function ChannelMutateDrawer({
     currentDisableChannelAffinity ||
     (currentAffinityRetryCount ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
-    currentTestModel?.trim() ||
-    (currentAutoBan ?? 1) !== 1
+    currentTestModel?.trim()
+  )
+  const healthPolicyConfigured = Boolean(
+    (currentAutoBan === 1 && currentHealthPolicy != null) ||
+    currentTestEndpointType !== 'auto' ||
+    currentTestRequestBody?.trim()
   )
   const internalNotesConfigured = Boolean(
     currentTag?.trim() || currentRemark?.trim()
@@ -1072,6 +1084,7 @@ export function ChannelMutateDrawer({
   )
   const advancedConfigured = Boolean(
     routingStrategyConfigured ||
+    healthPolicyConfigured ||
     internalNotesConfigured ||
     overrideRulesConfigured ||
     extraSettingsConfigured ||
@@ -1083,6 +1096,11 @@ export function ChannelMutateDrawer({
       id: ADVANCED_SETTINGS_SECTION_IDS.routingStrategy,
       title: t('Routing Strategy'),
       configured: routingStrategyConfigured,
+    },
+    {
+      id: ADVANCED_SETTINGS_SECTION_IDS.healthPolicy,
+      title: t('Advoo Channel Health Policy'),
+      configured: healthPolicyConfigured,
     },
     {
       id: ADVANCED_SETTINGS_SECTION_IDS.internalNotes,
@@ -3918,21 +3936,25 @@ export function ChannelMutateDrawer({
                                 </FormItem>
                               )}
                             />
+                          </div>
 
-                            <div className='space-y-4 rounded-lg border border-sky-500/30 bg-sky-500/5 p-4'>
-                              <div className='space-y-1'>
-                                <div className='flex items-center gap-2'>
-                                  <Badge variant='secondary'>Advoo</Badge>
-                                  <h4 className='text-sm font-medium'>
-                                    {t('Custom test request extension')}
-                                  </h4>
-                                </div>
-                                <p className='text-muted-foreground text-xs'>
-                                  {t(
-                                    'This is an Advoo extension and is separate from the official new-api channel test settings.'
-                                  )}
-                                </p>
-                              </div>
+                          <div
+                            id={ADVANCED_SETTINGS_SECTION_IDS.healthPolicy}
+                            className={configuredAdvancedSectionClassName(
+                              'flex scroll-mt-4 flex-col gap-4 border-t pt-4',
+                              healthPolicyConfigured
+                            )}
+                          >
+                            <SubHeading
+                              title={t('Advoo Channel Health Policy')}
+                              icon={<Activity className='h-3.5 w-3.5' />}
+                              iconTone='info'
+                            />
+                            <ChannelHealthPolicyFields disabled={sensitiveLocked || isSubmitting} />
+                            <fieldset className='space-y-3 rounded-md border p-3'>
+                              <legend className='px-1 text-sm font-medium'>
+                                {t('Custom test request')}
+                              </legend>
 
                               <FormField
                                 control={form.control}
@@ -4092,30 +4114,7 @@ export function ChannelMutateDrawer({
                                   </FormItem>
                                 )}
                               />
-                            </div>
-
-                            <FormField
-                              control={form.control}
-                              name='auto_ban'
-                              render={({ field }) => (
-                                <FormItem className='flex items-center justify-between'>
-                                  <div className='space-y-0.5'>
-                                    <FormLabel>{t('Auto Ban')}</FormLabel>
-                                    <FormDescription>
-                                      {t(FIELD_DESCRIPTIONS.AUTO_BAN)}
-                                    </FormDescription>
-                                  </div>
-                                  <FormControl>
-                                    <Switch
-                                      checked={field.value === 1}
-                                      onCheckedChange={(checked) =>
-                                        field.onChange(checked ? 1 : 0)
-                                      }
-                                    />
-                                  </FormControl>
-                                </FormItem>
-                              )}
-                            />
+                            </fieldset>
                           </div>
 
                           <div

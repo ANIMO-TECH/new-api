@@ -30,6 +30,7 @@ type ChannelSettings struct {
 	ChatToResponses        *ChannelChatToResponses `json:"chat_completions_to_responses,omitempty"`
 	AffinityRetryCount     *int                    `json:"affinity_retry_count,omitempty"`
 	DisableChannelAffinity bool                    `json:"disable_channel_affinity,omitempty"`
+	HealthPolicy           *ChannelHealthPolicy    `json:"health_policy,omitempty"`
 }
 
 const (

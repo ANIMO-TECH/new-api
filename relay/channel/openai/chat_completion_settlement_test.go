@@ -13,8 +13,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,13 +111,7 @@ func TestChatCompletionStreamRequiresSettlementAndRejectsEmbeddedError(t *testin
 	}
 }
 
-func TestChatCompletionHTTP200ErrorRetainsStatusForAutoDisable(t *testing.T) {
-	oldEnabled := common.AutomaticDisableChannelEnabled
-	common.AutomaticDisableChannelEnabled = true
-	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = oldEnabled })
-	oldCodes := operation_setting.AutomaticDisableStatusCodesToString()
-	require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString("500-504"))
-	t.Cleanup(func() { require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString(oldCodes)) })
+func TestChatCompletionHTTP200ErrorRetainsUpstreamFailure(t *testing.T) {
 	for _, code := range []string{`502`, `"502"`, `"provider_unavailable"`} {
 		t.Run(code, func(t *testing.T) {
 			c, w, info := chatSettlementContext(t)
@@ -128,7 +120,6 @@ func TestChatCompletionHTTP200ErrorRetainsStatusForAutoDisable(t *testing.T) {
 			require.NotNil(t, apiErr)
 			assert.Nil(t, usage)
 			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
-			assert.True(t, service.ShouldDisableChannel(apiErr))
 			assert.Empty(t, w.Body.String())
 		})
 	}

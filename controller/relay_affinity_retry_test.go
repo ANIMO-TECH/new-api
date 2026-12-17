@@ -33,20 +33,12 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 	t.Cleanup(func() { quota.EnableFreeModelPreConsume = originalFreeModelPreConsume })
 
 	originalMemoryCache, originalRetryTimes := common.MemoryCacheEnabled, common.RetryTimes
-	originalAutoDisable := common.AutomaticDisableChannelEnabled
 	common.MemoryCacheEnabled, common.RetryTimes = false, 2
-	common.AutomaticDisableChannelEnabled = true
 	originalStreamingTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled, common.RetryTimes = originalMemoryCache, originalRetryTimes
-		common.AutomaticDisableChannelEnabled = originalAutoDisable
 		constant.StreamingTimeout = originalStreamingTimeout
-	})
-	originalDisableStatuses := operation_setting.AutomaticDisableStatusCodesToString()
-	require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString("502"))
-	t.Cleanup(func() {
-		require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString(originalDisableStatuses))
 	})
 	affinity := operation_setting.GetChannelAffinitySetting()
 	originalAffinity := *affinity
@@ -60,25 +52,31 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 	service.InitHttpClient()
 
 	for _, tc := range []struct {
-		name       string
-		retryCount *int
-		seed       bool
-		autoBan    bool
-		responses  []int
-		want       []string
-		stream     bool
+		name         string
+		retryCount   *int
+		seed         bool
+		autoBan      bool
+		responses    []int
+		want         []string
+		stream       bool
+		ignoredCodes *[]int
+		wantStatus   int
+		wantDisabled bool
 	}{
-		{"default retry keeps the preferred channel enabled", nil, true, true, []int{502, 200}, []string{"primary", "primary"}, false},
-		{"configured count permits multiple retries", common.GetPointer(2), true, false, []int{502, 503, 200}, []string{"primary", "primary", "primary"}, false},
-		{"authentication failure moves to fallback", nil, true, false, []int{401, 200}, []string{"primary", "backup"}, false},
-		{"a cache miss uses normal fallback", nil, false, false, []int{502, 200}, []string{"primary", "backup"}, false},
-		{"explicit zero uses normal fallback", common.GetPointer(0), true, false, []int{502, 200}, []string{"primary", "backup"}, false},
-		{"both fallback attempts remain available", common.GetPointer(1), true, true, []int{502, 502, 502, 200}, []string{"primary", "primary", "backup", "last"}, false},
-		{"missing usage after writing stream retries the preferred channel", nil, true, false, []int{502, 200}, []string{"primary", "primary"}, true},
+		{name: "default retry keeps the preferred channel enabled", seed: true, autoBan: true, responses: []int{502, 200}, want: []string{"primary", "primary"}},
+		{name: "configured count permits multiple retries", retryCount: common.GetPointer(2), seed: true, responses: []int{502, 503, 200}, want: []string{"primary", "primary", "primary"}},
+		{name: "authentication failure moves to fallback", seed: true, responses: []int{401, 200}, want: []string{"primary", "backup"}},
+		{name: "a cache miss uses normal fallback", responses: []int{502, 200}, want: []string{"primary", "backup"}},
+		{name: "explicit zero uses normal fallback", retryCount: common.GetPointer(0), seed: true, responses: []int{502, 200}, want: []string{"primary", "backup"}},
+		{name: "both fallback attempts remain available", retryCount: common.GetPointer(1), seed: true, autoBan: true, responses: []int{502, 502, 502, 200}, want: []string{"primary", "primary", "backup", "last"}, wantDisabled: true},
+		{name: "missing usage after writing stream retries the preferred channel", seed: true, responses: []int{502, 200}, want: []string{"primary", "primary"}, stream: true},
+		{name: "health statistics ignore 400 by default", autoBan: true, responses: []int{400}, want: []string{"primary"}, wantStatus: 400},
+		{name: "an empty ignore list counts 400 as a channel failure", autoBan: true, responses: []int{400}, want: []string{"primary"}, wantStatus: 400, ignoredCodes: &[]int{}, wantDisabled: true},
+		{name: "a custom ignore list leaves the channel enabled after a 503 and fallback", autoBan: true, responses: []int{503, 200}, want: []string{"primary", "backup"}, ignoredCodes: &[]int{503}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupModelListControllerTestDB(t)
-			require.NoError(t, db.AutoMigrate(&model.Log{}))
+			require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelHealthState{}))
 			user := model.User{Username: "affinity-retry", Status: common.UserStatusEnabled, Group: "default", Role: common.RoleRootUser}
 			require.NoError(t, db.Create(&user).Error)
 
@@ -127,10 +125,16 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 					AutoBan: common.GetPointer(0),
 				}
 				if i == 0 {
-					channel.SetSetting(dto.ChannelSettings{AffinityRetryCount: tc.retryCount})
+					settings := dto.ChannelSettings{AffinityRetryCount: tc.retryCount}
 					if tc.autoBan {
 						channel.AutoBan = common.GetPointer(1)
+						settings.HealthPolicy = &dto.ChannelHealthPolicy{
+							ConsecutiveFailures: 1, WindowMinutes: 10, MinSamples: 1,
+							RecoveryTimeoutSeconds: 120, RecoveryChecks: 2,
+							IgnoredStatusCodes: tc.ignoredCodes,
+						}
 					}
+					channel.SetSetting(settings)
 				}
 				require.NoError(t, channel.Insert())
 			}
@@ -144,7 +148,7 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 			}, middleware.Distribute(), func(c *gin.Context) {
 				Relay(c, types.RelayFormatOpenAI)
 			})
-			call := func() string {
+			call := func(wantStatus int) string {
 				body, err := common.Marshal(map[string]any{
 					"model": modelName, "prompt_cache_key": t.Name() + "/" + upstream.URL,
 					"messages": []map[string]string{{"role": "user", "content": "test"}},
@@ -155,13 +159,17 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
-				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, wantStatus, rec.Code, rec.Body.String())
 				return rec.Body.String()
 			}
 			if tc.seed {
-				call()
+				call(http.StatusOK)
 			}
-			body := call()
+			wantStatus := tc.wantStatus
+			if wantStatus == 0 {
+				wantStatus = http.StatusOK
+			}
+			body := call(wantStatus)
 			if tc.stream {
 				require.Contains(t, body, "partial before retry")
 			}
@@ -172,11 +180,10 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 				got = got[1:]
 			}
 			require.Equal(t, tc.want, got)
-			if tc.autoBan && tc.want[len(tc.want)-1] != "primary" {
-				require.Eventually(t, func() bool {
-					var primary model.Channel
-					return db.First(&primary, 500).Error == nil && primary.Status == common.ChannelStatusAutoDisabled
-				}, time.Second, 10*time.Millisecond)
+			if tc.wantDisabled {
+				var primary model.Channel
+				require.NoError(t, db.First(&primary, 500).Error)
+				require.Equal(t, common.ChannelStatusAutoDisabled, primary.Status)
 			} else {
 				var primary model.Channel
 				require.NoError(t, db.First(&primary, 500).Error)

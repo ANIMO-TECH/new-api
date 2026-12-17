@@ -192,6 +192,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 	var affinityRetryChannel *model.Channel
 	affinityRetriesUsed := 0
+	type channelObservation struct {
+		channel *model.Channel
+		policy  dto.ChannelHealthPolicy
+		result  dto.ChannelHealthMeasurement
+	}
+	var observations map[int]channelObservation
+	defer func() {
+		for _, observation := range observations {
+			service.EvaluateChannelHealth(observation.channel, observation.policy, observation.result)
+		}
+	}()
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry() + affinityRetriesUsed
@@ -223,6 +234,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		attemptStarted := time.Now()
+		relayInfo.ChannelHealth = dto.ChannelHealthMeasurement{}
+		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, false)
 		if common.LogConsumeEnabled && relayFormat != types.RelayFormatOpenAIRealtime {
 			helper.BeginStreamCompletion(c)
 		}
@@ -238,6 +252,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 
+		channelSetting, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+		if policy := channelSetting.HealthPolicy; policy != nil && channel.GetAutoBan() && relayFormat != types.RelayFormatOpenAIRealtime {
+			if c.Request.Context().Err() != nil ||
+				(newAPIError != nil && policy.IgnoresStatusCode(newAPIError.StatusCode)) {
+				delete(observations, channel.Id)
+			} else {
+				if observations == nil {
+					observations = make(map[int]channelObservation)
+				}
+				measurement := relayInfo.ChannelHealth
+				measurement.Elapsed = time.Since(attemptStarted)
+				observations[channel.Id] = channelObservation{channel, *policy, measurement}
+			}
+		}
+
 		if newAPIError == nil {
 			if err := helper.FinishStreamCompletion(c); err != nil {
 				logger.LogError(c, "failed to finish billed stream: "+err.Error())
@@ -250,8 +279,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.LastError = newAPIError
 
 		retryAffinityChannel := shouldRetryAffinityChannel(c, relayInfo, channel.Id, affinityRetriesUsed, newAPIError)
-		allowAutoBan := channel.GetAutoBan() && !retryAffinityChannel
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), allowAutoBan), newAPIError)
+		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
 		if retryAffinityChannel {
 			affinityRetryChannel = channel
@@ -400,14 +428,6 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) b
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError) {
 	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
-	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
-	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
-	if service.ShouldDisableChannel(err) && channelError.AutoBan {
-		gopool.Go(func() {
-			service.DisableChannel(channelError, err.ErrorWithStatusCode())
-		})
-	}
-
 	if constant.ErrorLogEnabled && types.IsRecordErrorLog(err) {
 		// 保存错误日志到mysql中
 		userId := c.GetInt("id")

@@ -2,14 +2,41 @@ package service
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
 )
+
+func MeasureChannelHealth(c *gin.Context, usage *dto.Usage) dto.ChannelHealthMeasurement {
+	measurement := dto.ChannelHealthMeasurement{}
+	usage = effectiveBillingUsage(usage)
+	if usage == nil || common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens) {
+		return measurement
+	}
+	measurement.Settled = usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.InputTokens > 0 ||
+		usage.CompletionTokens > 0 || usage.OutputTokens > 0
+	measurement.OutputTokens = max(usage.CompletionTokens, usage.OutputTokens)
+	return measurement
+}
+
+func EvaluateChannelHealth(channel *model.Channel, policy dto.ChannelHealthPolicy, sample dto.ChannelHealthMeasurement) {
+	reason, err := model.RecordChannelHealth(channel.Id, policy, sample)
+	if err != nil {
+		common.SysError(fmt.Sprintf("failed to evaluate channel health: channel_id=%d, error=%v", channel.Id, err))
+	} else if reason != "" {
+		notifyChannelDisabled(channel.Id, channel.Name, reason)
+	}
+}
+
+func notifyChannelDisabled(channelID int, name, reason string) {
+	subject := fmt.Sprintf("通道「%s」（#%d）已被禁用", name, channelID)
+	content := fmt.Sprintf("%s，原因：%s", subject, reason)
+	NotifyRootUser(formatNotifyType(channelID, common.ChannelStatusAutoDisabled), subject, content)
+}
 
 func formatNotifyType(channelId int, status int) string {
 	return fmt.Sprintf("%s_%d_%d", dto.NotifyTypeChannelUpdate, channelId, status)
@@ -27,64 +54,6 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 
 	success := model.UpdateChannelStatus(channelError.ChannelId, channelError.UsingKey, common.ChannelStatusAutoDisabled, reason)
 	if success {
-		probeSetting := operation_setting.GetHealthProbeSetting()
-		if probeSetting.Enabled {
-			if err := model.RegisterChannelHealthProbe(channelError.ChannelId, channelError.UsingKey, int64(probeSetting.InitialDelaySeconds)); err != nil {
-				common.SysLog(fmt.Sprintf("通道「%s」（#%d）登记 Advoo 探活失败：%v", channelError.ChannelName, channelError.ChannelId, err))
-			}
-		}
-		subject := fmt.Sprintf("通道「%s」（#%d）已被禁用", channelError.ChannelName, channelError.ChannelId)
-		content := fmt.Sprintf("通道「%s」（#%d）已被禁用，原因：%s", channelError.ChannelName, channelError.ChannelId, reason)
-		NotifyRootUser(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), subject, content)
+		notifyChannelDisabled(channelError.ChannelId, channelError.ChannelName, reason)
 	}
-}
-
-func EnableChannel(channelId int, usingKey string, channelName string) {
-	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
-	if success {
-		if err := model.ClearChannelHealthProbeTarget(channelId, usingKey); err != nil {
-			common.SysLog(fmt.Sprintf("通道「%s」（#%d）清理 Advoo 探活状态失败：%v", channelName, channelId, err))
-		}
-		subject := fmt.Sprintf("通道「%s」（#%d）已被启用", channelName, channelId)
-		content := fmt.Sprintf("通道「%s」（#%d）已被启用", channelName, channelId)
-		NotifyRootUser(formatNotifyType(channelId, common.ChannelStatusEnabled), subject, content)
-	}
-}
-
-func ShouldDisableChannel(err *types.NewAPIError) bool {
-	if !common.AutomaticDisableChannelEnabled {
-		return false
-	}
-	if err == nil {
-		return false
-	}
-	if types.IsChannelError(err) {
-		return true
-	}
-	if types.IsSkipRetryError(err) {
-		return false
-	}
-	if operation_setting.ShouldDisableByStatusCode(err.StatusCode) {
-		return true
-	}
-
-	lowerMessage := strings.ToLower(err.Error())
-	search, _ := AcSearch(lowerMessage, operation_setting.AutomaticDisableKeywords, true)
-	return search
-}
-
-func ShouldEnableChannel(newAPIError *types.NewAPIError, status int) bool {
-	if operation_setting.GetHealthProbeSetting().Enabled {
-		return false
-	}
-	if !common.AutomaticEnableChannelEnabled {
-		return false
-	}
-	if newAPIError != nil {
-		return false
-	}
-	if status != common.ChannelStatusAutoDisabled {
-		return false
-	}
-	return true
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -1104,6 +1105,15 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	oldHealthPolicy := originChannel.GetSetting().HealthPolicy
+	newHealthPolicy := channel.GetSetting().HealthPolicy
+	healthPolicyChanged := !reflect.DeepEqual(oldHealthPolicy, newHealthPolicy) ||
+		(newHealthPolicy != nil && channel.GetAutoBan() != originChannel.GetAutoBan())
+	if healthPolicyChanged {
+		if err := model.ResetChannelHealthPolicy(channel.Id); err != nil {
+			common.SysError(fmt.Sprintf("failed to reset channel health policy: channel_id=%d, error=%v", channel.Id, err))
+		}
+	}
 	model.InitChannelCache()
 	if proxyChanged {
 		service.InvalidateProxyClient(originProxy)
@@ -1121,6 +1131,9 @@ func UpdateChannel(c *gin.Context) {
 	}
 	if !equalStringPtr(channel.BaseURL, originChannel.BaseURL) {
 		changedFields = append(changedFields, "base_url")
+	}
+	if healthPolicyChanged {
+		changedFields = append(changedFields, "health_policy")
 	}
 	if channel.Key != "" && channel.Key != originChannel.Key {
 		changedFields = append(changedFields, "key")
@@ -1154,6 +1167,7 @@ func UpdateChannelStatus(c *gin.Context) {
 	changed := model.UpdateChannelStatus(id, "", req.Status, "manual operation")
 	if changed {
 		_ = model.ClearChannelHealthProbeStates(id)
+		_ = model.ResetChannelHealthPolicy(id)
 		model.InitChannelCache()
 	}
 	recordManageAudit(c, "channel.status_update", map[string]interface{}{
@@ -1178,6 +1192,7 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 	for _, id := range req.Ids {
 		if model.UpdateChannelStatus(id, "", req.Status, "manual batch operation") {
 			_ = model.ClearChannelHealthProbeStates(id)
+			_ = model.ResetChannelHealthPolicy(id)
 			changedCount++
 		}
 	}

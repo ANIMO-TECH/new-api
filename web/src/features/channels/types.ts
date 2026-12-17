@@ -85,6 +85,7 @@ export interface ChannelSettings {
   billing_ratio?: number
   affinity_retry_count?: number
   disable_channel_affinity?: boolean
+  health_policy?: ChannelHealthPolicy
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string
@@ -99,6 +100,32 @@ export interface ChannelSettings {
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
 }
+
+export interface ChannelHealthPolicy {
+  slow_after_seconds: number
+  min_tokens_per_second: number
+  consecutive_failures: number
+  window_minutes: number
+  failure_rate_percent: number
+  min_samples: number
+  ignored_status_codes?: number[]
+  recovery_schedule_formula?: string
+  recovery_delay_seconds?: number
+  recovery_backoff_multiplier?: number
+  recovery_backoff_formula?: string
+  recovery_timeout_seconds: number
+  recovery_max_attempts?: number
+  recovery_checks: number
+}
+
+export type ChannelRecoverySchedule = Pick<
+  ChannelHealthPolicy,
+  | 'recovery_schedule_formula'
+  | 'recovery_backoff_formula'
+  | 'recovery_backoff_multiplier'
+  | 'recovery_delay_seconds'
+  | 'recovery_max_attempts'
+>
 
 export interface ChannelOtherSettings {
   azure_responses_version?: string

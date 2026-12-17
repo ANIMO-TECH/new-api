@@ -3,14 +3,12 @@ package controller
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 // RegisterScheduledSystemTasks wires the periodic channel test, upstream model
@@ -28,24 +26,14 @@ func RegisterScheduledSystemTasks() {
 
 type channelHealthProbeHandler struct{}
 
-var channelHealthProbeInitialized atomic.Bool
-
 func (channelHealthProbeHandler) Type() string { return model.SystemTaskTypeHealthProbe }
 
 func (channelHealthProbeHandler) Enabled() bool {
-	if !operation_setting.GetHealthProbeSetting().Enabled {
-		channelHealthProbeInitialized.Store(false)
-		return false
-	}
-	if !channelHealthProbeInitialized.Load() {
-		return true
-	}
 	return model.HasDueChannelHealthProbe(common.GetTimestamp())
 }
 
 func (channelHealthProbeHandler) Interval() time.Duration {
-	setting := operation_setting.GetHealthProbeSetting()
-	return time.Duration(setting.ScanIntervalSeconds) * time.Second
+	return 30 * time.Second
 }
 
 func (channelHealthProbeHandler) NewPayload() any { return nil }
@@ -56,7 +44,6 @@ func (channelHealthProbeHandler) Run(ctx context.Context, task *model.SystemTask
 		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
 		return
 	}
-	channelHealthProbeInitialized.Store(true)
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
 }
 
@@ -67,25 +54,7 @@ type channelTestHandler struct{}
 
 func (channelTestHandler) Type() string { return model.SystemTaskTypeChannelTest }
 
-func (channelTestHandler) Enabled() bool {
-	return operation_setting.GetMonitorSetting().AutoTestChannelEnabled
-}
-
-func (channelTestHandler) Interval() time.Duration {
-	minutes := operation_setting.GetMonitorSetting().AutoTestChannelMinutes
-	if minutes <= 0 {
-		minutes = 10
-	}
-	return time.Duration(minutes * float64(time.Minute))
-}
-
-func (channelTestHandler) NewPayload() any { return nil }
-
-// channelTestTaskPayload controls one channel_test run. A nil/empty payload is a
-// scheduled run, which uses the configured monitor ChannelTestMode and does not
-// notify. A manual "test all channels" trigger sets Mode=scheduled_all and
-// Notify=true to reproduce the legacy manual behavior (test every channel and
-// notify root on completion).
+// channelTestTaskPayload controls the channels included in an explicit test run.
 type channelTestTaskPayload struct {
 	Mode   string `json:"mode,omitempty"`
 	Notify bool   `json:"notify,omitempty"`

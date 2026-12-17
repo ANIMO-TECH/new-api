@@ -26,6 +26,7 @@ import type {
   Channel,
   ChannelBalanceResponse,
   ChannelOpsResponse,
+  ChannelRecoverySchedule,
   ChannelTestResponse,
   CopyChannelParams,
   CopyChannelResponse,
@@ -47,6 +48,27 @@ const channelActionConfig = (
   skipBusinessError: true,
   skipErrorHandler: true,
 })
+
+export async function previewChannelRecoveryBackoff(
+  policy: ChannelRecoverySchedule,
+  signal: AbortSignal,
+  startRound?: number
+) {
+  const response = await api.post<{
+    success: boolean
+    message?: string
+    data?: {
+      rounds: { round: number; seconds: number }[]
+      next_round?: number
+      calculation_error?: { round: number; message: string }
+    }
+  }>(
+    '/api/channel/health-policy/backoff-preview',
+    { ...policy, start_round: startRound },
+    channelActionConfig({ signal })
+  )
+  return response.data
+}
 
 export type CodexUsageResponse = {
   success: boolean

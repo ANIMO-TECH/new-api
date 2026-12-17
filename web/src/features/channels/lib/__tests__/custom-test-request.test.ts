@@ -12,6 +12,7 @@ import { describe, test } from 'node:test'
 import { channelSchema } from '../../types'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
+  DEFAULT_CHANNEL_HEALTH_POLICY,
   buildSettingJSON,
   channelFormSchema,
   transformChannelToFormDefaults,
@@ -122,6 +123,71 @@ describe('Per-channel Responses compatibility', () => {
       }).success,
       false
     )
+  })
+})
+
+describe('Channel health policy', () => {
+  test('saves per-channel health and recovery settings and recognizes legacy channels', () => {
+    const policy = {
+      ...DEFAULT_CHANNEL_HEALTH_POLICY,
+      recovery_schedule_formula: 'caseWhen(failedRounds >= 5, 0, 60 + 30 * failedRounds)',
+      recovery_checks: 3,
+    }
+    const { ignored_status_code_input: defaultIgnoredCodes, ...savedPolicy } = policy
+    const setting = buildSettingJSON({ ...form, health_policy: policy })
+    const channel = channelSchema.parse({
+      ...transformFormDataToCreatePayload(form).channel,
+      id: 42,
+      status: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      other: '',
+      remark: '',
+      setting,
+    })
+    const editing = transformChannelToFormDefaults(channel)
+    assert.deepEqual(editing.health_policy, policy)
+    assert.deepEqual(JSON.parse(buildSettingJSON(editing)).health_policy, savedPolicy)
+    assert.equal(channelFormSchema.safeParse(editing).success, true)
+    assert.equal(defaultIgnoredCodes, '400, 422')
+    for (const [input, stored, displayed] of [
+      ['', [], ''],
+      ['422, 503，422', [422, 503], '422, 503'],
+    ] as const) {
+      const updated = { ...editing, health_policy: { ...policy, ignored_status_code_input: input } }
+      assert.equal(channelFormSchema.safeParse(updated).success, true)
+      const setting = buildSettingJSON(updated)
+      assert.deepEqual(JSON.parse(setting).health_policy.ignored_status_codes, stored)
+      assert.equal(transformChannelToFormDefaults({ ...channel, setting }).health_policy?.ignored_status_code_input, displayed)
+    }
+    assert.equal(channelFormSchema.safeParse({
+      ...editing,
+      health_policy: { ...policy, ignored_status_code_input: '400, 600' },
+    }).success, false)
+    const legacyPolicy = {
+      ...savedPolicy,
+      recovery_schedule_formula: undefined,
+      recovery_delay_seconds: 45,
+      recovery_backoff_multiplier: 1.5,
+      recovery_max_attempts: 3,
+      recovery_backoff_formula: 'initialDelay + 30 * failedRounds',
+    }
+    const legacySetting = JSON.stringify({ health_policy: legacyPolicy })
+    const legacy = transformChannelToFormDefaults({
+      ...channel,
+      setting: legacySetting,
+    })
+    assert.match(legacy.health_policy?.recovery_schedule_formula ?? '', /failedRounds == 0, 45,/)
+    assert.match(legacy.health_policy?.recovery_schedule_formula ?? '', /failedRounds >= 3, 0,/)
+    assert.deepEqual(JSON.parse(buildSettingJSON(legacy)).health_policy, JSON.parse(legacySetting).health_policy)
+    const changed = { ...policy, recovery_schedule_formula: '0' }
+    assert.deepEqual(JSON.parse(buildSettingJSON({ ...legacy, health_policy: changed })).health_policy, {
+      ...savedPolicy,
+      recovery_schedule_formula: '0',
+    })
+    assert.equal(transformChannelToFormDefaults({ ...channel, setting: '{}' }).health_policy, undefined)
   })
 })
 

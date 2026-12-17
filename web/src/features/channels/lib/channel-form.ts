@@ -24,7 +24,12 @@ import {
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
-import type { Channel, ChannelSettings } from '../types'
+import type {
+  Channel,
+  ChannelHealthPolicy,
+  ChannelRecoverySchedule,
+  ChannelSettings,
+} from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -44,6 +49,102 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'socks5:',
   'socks5h:',
 ])
+
+const DEFAULT_IGNORED_HEALTH_STATUS_CODES = [400, 422]
+const INVALID_IGNORED_HEALTH_STATUS_CODES =
+  'Enter HTTP status codes between 100 and 599, separated by commas.'
+
+function parseIgnoredHealthStatusCodes(input: string): number[] | null {
+  const value = input.trim()
+  if (!value) return []
+  const entries = value.split(/[,，]/).map((entry) => entry.trim())
+  if (entries.some((entry) => !/^[1-5][0-9]{2}$/.test(entry))) {
+    return null
+  }
+  return [...new Set(entries.map(Number))].sort((a, b) => a - b)
+}
+
+export const DEFAULT_CHANNEL_HEALTH_POLICY = {
+  slow_after_seconds: 10,
+  min_tokens_per_second: 10,
+  consecutive_failures: 3,
+  window_minutes: 10,
+  failure_rate_percent: 0,
+  min_samples: 20,
+  ignored_status_code_input: DEFAULT_IGNORED_HEALTH_STATUS_CODES.join(', '),
+  recovery_schedule_formula: '60 * 2 ^ failedRounds',
+  recovery_timeout_seconds: 120,
+  recovery_checks: 2,
+} satisfies ChannelHealthPolicy & { ignored_status_code_input: string }
+
+const channelHealthPolicySchema = z
+  .object({
+    slow_after_seconds: z.number().int().min(0).max(3600),
+    min_tokens_per_second: z.number().min(0).max(10000),
+    consecutive_failures: z.number().int().min(0).max(100),
+    window_minutes: z.number().int().min(1).max(60),
+    failure_rate_percent: z.number().int().min(0).max(100),
+    min_samples: z.number().int().min(1).max(10000),
+    ignored_status_code_input: z.string().refine(
+      (input) => parseIgnoredHealthStatusCodes(input) !== null,
+      INVALID_IGNORED_HEALTH_STATUS_CODES
+    ),
+    recovery_schedule_formula: z.string().trim().min(1, 'Enter a recovery schedule formula.').max(1024),
+    recovery_timeout_seconds: z.number().int().min(1).max(600),
+    recovery_checks: z.number().int().min(1).max(10),
+  })
+  .refine(
+    (policy) =>
+      (policy.slow_after_seconds === 0) === (policy.min_tokens_per_second === 0),
+    { path: ['min_tokens_per_second'], message: 'Set both performance thresholds or set both to zero.' }
+  )
+  .refine(
+    (policy) => policy.consecutive_failures > 0 || policy.failure_rate_percent > 0,
+    { path: ['consecutive_failures'], message: 'Set a consecutive failure limit or a failure rate threshold.' }
+  )
+
+function recoveryFormulaForEditing(policy: ChannelHealthPolicy): string {
+  if (policy.recovery_schedule_formula != null) {
+    return policy.recovery_schedule_formula
+  }
+  const initialDelay = policy.recovery_delay_seconds ?? 0
+  if (initialDelay === 0) return '0'
+  const multiplier = policy.recovery_backoff_multiplier || 2
+  const originalFormula = policy.recovery_backoff_formula?.trim()
+  const retries = originalFormula
+    ? originalFormula.replaceAll(/\binitialDelay\b/g, `${initialDelay}.0`)
+    : `${initialDelay} * ${multiplier} ^ failedRounds`
+  const cases = []
+  if (originalFormula) cases.push(`  failedRounds == 0, ${initialDelay},`)
+  if (policy.recovery_max_attempts) {
+    cases.push(`  failedRounds >= ${policy.recovery_max_attempts}, 0,`)
+  }
+  return cases.length ? ['caseWhen(', ...cases, `  ${retries}`, ')'].join('\n') : retries
+}
+
+export function channelRecoveryScheduleSettings(
+  formula: string,
+  originalSetting?: string
+): ChannelRecoverySchedule {
+  const scheduleFormula = formula.trim()
+  let original: ChannelHealthPolicy | undefined
+  try {
+    original = (JSON.parse(originalSetting || '{}') as ChannelSettings).health_policy
+  } catch {
+    // The form handles malformed channel settings separately.
+  }
+  if (original && original.recovery_schedule_formula == null &&
+      scheduleFormula === recoveryFormulaForEditing(original)) {
+    return {
+      recovery_schedule_formula: undefined,
+      recovery_delay_seconds: original.recovery_delay_seconds,
+      recovery_backoff_multiplier: original.recovery_backoff_multiplier,
+      recovery_backoff_formula: original.recovery_backoff_formula,
+      recovery_max_attempts: original.recovery_max_attempts,
+    }
+  }
+  return { recovery_schedule_formula: scheduleFormula }
+}
 
 function isOptionalProxyURL(value: string | undefined): boolean {
   const trimmedValue = value?.trim() || ''
@@ -322,6 +423,7 @@ export const channelFormSchema = z
       .optional(),
     pass_through_body_enabled: z.boolean().optional(),
     disable_channel_affinity: z.boolean().optional(),
+    health_policy: channelHealthPolicySchema.optional(),
     chat_to_responses_mode: z.enum(['off', 'all', 'selected']).optional(),
     chat_to_responses_models: z.array(z.string()).optional(),
     system_prompt: z.string().optional(),
@@ -561,6 +663,7 @@ export function transformChannelToFormDefaults(
     http2_connection_shards: 1,
     affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
     disable_channel_affinity: false,
+    health_policy: undefined as ChannelFormValues['health_policy'],
     pass_through_body_enabled: false,
     chat_to_responses_mode: 'off' as NonNullable<
       ChannelFormValues['chat_to_responses_mode']
@@ -589,6 +692,23 @@ export function transformChannelToFormDefaults(
         affinity_retry_count:
           parsed.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES,
         disable_channel_affinity: parsed.disable_channel_affinity ?? false,
+        health_policy: parsed.health_policy
+          ? {
+              slow_after_seconds: parsed.health_policy.slow_after_seconds,
+              min_tokens_per_second: parsed.health_policy.min_tokens_per_second,
+              consecutive_failures: parsed.health_policy.consecutive_failures,
+              window_minutes: parsed.health_policy.window_minutes,
+              failure_rate_percent: parsed.health_policy.failure_rate_percent,
+              min_samples: parsed.health_policy.min_samples,
+              ignored_status_code_input: (
+                parsed.health_policy.ignored_status_codes ??
+                DEFAULT_IGNORED_HEALTH_STATUS_CODES
+              ).join(', '),
+              recovery_timeout_seconds: parsed.health_policy.recovery_timeout_seconds,
+              recovery_checks: parsed.health_policy.recovery_checks,
+              recovery_schedule_formula: recoveryFormulaForEditing(parsed.health_policy),
+            }
+          : undefined,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         chat_to_responses_mode: compatibility?.mode ?? 'off',
         chat_to_responses_models: compatibility?.models ?? [],
@@ -731,6 +851,25 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (formData.disable_channel_affinity) {
     settingObj.disable_channel_affinity = true
+  }
+  if (formData.health_policy) {
+    const { ignored_status_code_input: ignoredStatusInput, ...policy } =
+      formData.health_policy
+    const statusCodes = parseIgnoredHealthStatusCodes(ignoredStatusInput)
+    if (statusCodes === null) {
+      throw new Error(INVALID_IGNORED_HEALTH_STATUS_CODES)
+    }
+    const defaultStatusCodes =
+      statusCodes.length === DEFAULT_IGNORED_HEALTH_STATUS_CODES.length &&
+      statusCodes.every((code, index) => code === DEFAULT_IGNORED_HEALTH_STATUS_CODES[index])
+    settingObj.health_policy = {
+      ...policy,
+      ignored_status_codes: defaultStatusCodes ? undefined : statusCodes,
+      ...channelRecoveryScheduleSettings(
+        policy.recovery_schedule_formula,
+        formData.setting
+      ),
+    }
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)
