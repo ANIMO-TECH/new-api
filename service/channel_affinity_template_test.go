@@ -236,6 +236,27 @@ func TestGetPreferredChannelByAffinity_RequestHeaderKeySource(t *testing.T) {
 	require.Equal(t, buildChannelAffinityKeyHint(affinityValue), meta.KeyHint)
 }
 
+func TestRecordChannelAffinityKeepsInitiallySelectedChannel(t *testing.T) {
+	const cacheKeySuffix = "retry-success-keeps-initial-channel"
+	cache := getChannelAffinityCache()
+	t.Cleanup(func() {
+		_, err := cache.DeleteMany([]string{cacheKeySuffix})
+		require.NoError(t, err)
+	})
+	ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{
+		CacheKey:   channelAffinityCacheNamespace + ":" + cacheKeySuffix,
+		TTLSeconds: 60,
+	})
+	ctx.Set("channel_id", 9528) // The channel that succeeded after a retry.
+
+	RecordChannelAffinity(ctx, 9527)
+
+	channelID, found, err := cache.Get(cacheKeySuffix)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, 9527, channelID)
+}
+
 func TestClearCurrentChannelAffinityCache(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

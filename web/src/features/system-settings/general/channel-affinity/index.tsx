@@ -129,9 +129,6 @@ export function ChannelAffinitySection(props: Props) {
   const [enabled, setEnabled] = useState(
     props.defaultValues['channel_affinity_setting.enabled']
   )
-  const [switchOnSuccess, setSwitchOnSuccess] = useState(
-    props.defaultValues['channel_affinity_setting.switch_on_success']
-  )
   const [keepOnChannelDisabled, setKeepOnChannelDisabled] = useState(
     props.defaultValues['channel_affinity_setting.keep_on_channel_disabled']
   )
@@ -168,9 +165,6 @@ export function ChannelAffinitySection(props: Props) {
 
   useEffect(() => {
     setEnabled(props.defaultValues['channel_affinity_setting.enabled'])
-    setSwitchOnSuccess(
-      props.defaultValues['channel_affinity_setting.switch_on_success']
-    )
     setKeepOnChannelDisabled(
       props.defaultValues['channel_affinity_setting.keep_on_channel_disabled']
     )
@@ -260,15 +254,6 @@ export function ChannelAffinitySection(props: Props) {
         updates.push({
           key: 'channel_affinity_setting.enabled',
           value: String(enabled),
-        })
-      }
-      if (
-        switchOnSuccess !==
-        props.defaultValues['channel_affinity_setting.switch_on_success']
-      ) {
-        updates.push({
-          key: 'channel_affinity_setting.switch_on_success',
-          value: String(switchOnSuccess),
         })
       }
       if (
@@ -440,14 +425,6 @@ export function ChannelAffinitySection(props: Props) {
           </div>
         </div>
 
-        <SettingsSwitchField
-          checked={switchOnSuccess}
-          onCheckedChange={setSwitchOnSuccess}
-          label={t('Switch affinity on success')}
-          description={t(
-            'If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.'
-          )}
-        />
         <SettingsSwitchField
           checked={keepOnChannelDisabled}
           onCheckedChange={setKeepOnChannelDisabled}

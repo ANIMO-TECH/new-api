@@ -51,7 +51,6 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 	affinity := operation_setting.GetChannelAffinitySetting()
 	originalAffinity := *affinity
 	affinity.Enabled = true
-	affinity.SwitchOnSuccess = true
 	affinity.Rules = []operation_setting.ChannelAffinityRule{{
 		Name:       "retry-test",
 		ModelRegex: []string{"^" + modelName + "$"},
