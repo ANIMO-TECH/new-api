@@ -69,6 +69,9 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 }
 
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
+	// Text and streaming relays report success directly. Clear the selection
+	// before returning so the distributor's HTTP-status fallback cannot write it.
+	defer service.ClearConfiguredAffinity(c)
 
 	requestId := c.GetString(common.RequestIdKey)
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
@@ -192,6 +195,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 	var affinityRetryChannel *model.Channel
 	affinityRetriesUsed := 0
+	channelAffinityRetriesUsed := 0
 	type channelObservation struct {
 		channel *model.Channel
 		policy  dto.ChannelHealthPolicy
@@ -208,6 +212,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.RetryIndex = retryParam.GetRetry() + affinityRetriesUsed
 		channel := affinityRetryChannel
 		if channel == nil {
+			channelAffinityRetriesUsed = 0
 			var channelErr *types.NewAPIError
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 			if channelErr != nil {
@@ -270,6 +275,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError == nil {
 			if err := helper.FinishStreamCompletion(c); err != nil {
 				logger.LogError(c, "failed to finish billed stream: "+err.Error())
+			} else {
+				service.RecordConfiguredAffinity(c, channel.Id)
 			}
 			relayInfo.LastError = nil
 			return
@@ -278,12 +285,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		retryAffinityChannel := shouldRetryAffinityChannel(c, relayInfo, channel.Id, affinityRetriesUsed, newAPIError)
+		retryAffinityChannel := shouldRetryAffinityChannel(c, relayInfo, channel.Id, channelAffinityRetriesUsed, newAPIError)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
 		if retryAffinityChannel {
 			affinityRetryChannel = channel
 			affinityRetriesUsed++
+			channelAffinityRetriesUsed++
 			// Same-channel attempts leave the cross-channel retry budget available.
 			retryParam.ResetRetryNextTry()
 			continue

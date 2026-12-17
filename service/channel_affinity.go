@@ -19,8 +19,6 @@ import (
 )
 
 const (
-	ginKeyChannelAffinityCacheKey   = "channel_affinity_cache_key"
-	ginKeyChannelAffinityTTLSeconds = "channel_affinity_ttl_seconds"
 	ginKeyChannelAffinityMeta       = "channel_affinity_meta"
 	ginKeyChannelAffinityLogInfo    = "channel_affinity_log_info"
 	ginKeyChannelAffinitySelectedID = "channel_affinity_selected_id"
@@ -37,6 +35,9 @@ var (
 
 type channelAffinityMeta struct {
 	CacheKey       string
+	LegacyCacheKey string
+	ChannelID      int
+	Priority       int64
 	TTLSeconds     int
 	RuleName       string
 	KeySourceType  string
@@ -152,26 +153,13 @@ func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAf
 }
 
 func setChannelAffinityContext(c *gin.Context, meta channelAffinityMeta) {
-	c.Set(ginKeyChannelAffinityCacheKey, meta.CacheKey)
-	c.Set(ginKeyChannelAffinityTTLSeconds, meta.TTLSeconds)
 	c.Set(ginKeyChannelAffinityMeta, meta)
 }
 
-func getChannelAffinityContext(c *gin.Context) (string, int, bool) {
-	keyAny, ok := c.Get(ginKeyChannelAffinityCacheKey)
-	if !ok {
-		return "", 0, false
-	}
-	key, ok := keyAny.(string)
-	if !ok || key == "" {
-		return "", 0, false
-	}
-	ttlAny, ok := c.Get(ginKeyChannelAffinityTTLSeconds)
-	if !ok {
-		return key, 0, true
-	}
-	ttlSeconds, _ := ttlAny.(int)
-	return key, ttlSeconds, true
+func ClearConfiguredAffinity(c *gin.Context) {
+	c.Set(ginKeyChannelAffinityMeta, nil)
+	c.Set(ginKeyChannelAffinityLogInfo, nil)
+	c.Set(ginKeyChannelAffinitySelectedID, 0)
 }
 
 func getChannelAffinityMeta(c *gin.Context) (channelAffinityMeta, bool) {
@@ -289,6 +277,7 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 		"model":          meta.ModelName,
 		"request_path":   meta.RequestPath,
 		"channel_id":     channelID,
+		"priority":       meta.Priority,
 		"key_source":     meta.KeySourceType,
 		"key_key":        meta.KeySourceKey,
 		"key_path":       meta.KeySourcePath,

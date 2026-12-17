@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,38 +30,8 @@ func withChannelAffinityWrite(write func(*gorm.DB) error) error {
 		if err := lockChannelAffinityConfig(tx); err != nil {
 			return err
 		}
-		if err := write(tx); err != nil {
-			return err
-		}
-		return validateChannelAffinityPriorities(tx)
+		return write(tx)
 	})
-}
-
-func validateChannelAffinityPriorities(tx *gorm.DB) error {
-	var channels []Channel
-	if err := tx.Select("id", "group", "models", "priority", "setting").Find(&channels).Error; err != nil {
-		return err
-	}
-	type route struct{ group, model string }
-	priorities := make(map[route]int64)
-	for _, channel := range channels {
-		var setting dto.ChannelSettings
-		if channel.Setting == nil || common.UnmarshalJsonStr(*channel.Setting, &setting) != nil ||
-			setting.ChannelAffinity == nil || !setting.ChannelAffinity.Enabled {
-			continue
-		}
-		for _, group := range channel.GetGroups() {
-			for _, modelName := range channel.GetModels() {
-				key := route{group, modelName}
-				priority := channel.GetPriority()
-				if existing, ok := priorities[key]; ok && existing != priority {
-					return fmt.Errorf("分组 %s 的模型 %s 只能在一个优先级开启亲和（当前为 %d 和 %d）", group, modelName, existing, priority)
-				}
-				priorities[key] = priority
-			}
-		}
-	}
-	return nil
 }
 
 // SaveUpstreamModelSettings updates the channel model list and its routing entries together.
@@ -86,6 +55,7 @@ func (channel *Channel) SaveUpstreamModelSettings(updateModels bool) error {
 
 type channelAffinityRoute struct {
 	group, model string
+	priority     int64
 }
 
 type channelAffinityRouteIndex struct {
@@ -103,7 +73,7 @@ func refreshChannelAffinityRoutes() {
 		return
 	}
 	var channels []Channel
-	if err := DB.Select("group", "models", "setting").Find(&channels).Error; err != nil {
+	if err := DB.Select("group", "models", "priority", "setting").Find(&channels).Error; err != nil {
 		return
 	}
 	index := &channelAffinityRouteIndex{db: DB, routes: make(map[channelAffinityRoute]struct{})}
@@ -115,14 +85,14 @@ func refreshChannelAffinityRoutes() {
 		}
 		for _, group := range channel.GetGroups() {
 			for _, modelName := range channel.GetModels() {
-				index.routes[channelAffinityRoute{group, modelName}] = struct{}{}
+				index.routes[channelAffinityRoute{group, modelName, channel.GetPriority()}] = struct{}{}
 			}
 		}
 	}
 	configuredAffinityRoutes.Store(index)
 }
 
-func GetConfiguredAffinityCandidates(group, modelName, requestPath string) ([]*Channel, error) {
+func GetConfiguredAffinityCandidates(group, modelName, requestPath string, priority int64) ([]*Channel, error) {
 	if common.MemoryCacheEnabled {
 		channelSyncLock.RLock()
 		defer channelSyncLock.RUnlock()
@@ -134,20 +104,21 @@ func GetConfiguredAffinityCandidates(group, modelName, requestPath string) ([]*C
 		}
 		candidates := make([]*Channel, 0, len(ids))
 		for _, id := range ids {
-			if channel := channelsIDM[id]; channel != nil && channel.Status == common.ChannelStatusEnabled {
+			if channel := channelsIDM[id]; channel != nil && channel.Status == common.ChannelStatusEnabled && channel.GetPriority() == priority {
 				candidates = append(candidates, channel)
 			}
 		}
 		return candidates, nil
 	}
 	if index := configuredAffinityRoutes.Load(); index != nil && index.db == DB {
-		if _, exists := index.routes[channelAffinityRoute{group, modelName}]; !exists {
+		if _, exists := index.routes[channelAffinityRoute{group, modelName, priority}]; !exists {
 			return nil, nil
 		}
 	}
 	var abilities []Ability
 	if err := DB.Where(commonGroupCol+" = ? AND model = ? AND enabled = ?", group, modelName, true).
-		Order("priority DESC, channel_id").Find(&abilities).Error; err != nil {
+		Where("priority = ? OR (priority IS NULL AND ? = 0)", priority, priority).
+		Order("channel_id").Find(&abilities).Error; err != nil {
 		return nil, err
 	}
 	abilities = filterAbilitiesByRequestPathAndModel(abilities, requestPath, modelName)
@@ -160,6 +131,7 @@ func GetConfiguredAffinityCandidates(group, modelName, requestPath string) ([]*C
 	}
 	var candidates []*Channel
 	err := DB.Where("id IN ? AND status = ?", ids, common.ChannelStatusEnabled).
-		Order("priority DESC, id").Find(&candidates).Error
+		Where("priority = ? OR (priority IS NULL AND ? = 0)", priority, priority).
+		Order("id").Find(&candidates).Error
 	return candidates, err
 }

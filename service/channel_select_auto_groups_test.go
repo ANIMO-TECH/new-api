@@ -97,33 +97,42 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	model.InitChannelCache()
 
 	gin.SetMode(gin.TestMode)
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
-	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
-	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
+	for _, allowRetry := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cross-group retry %v", allowRetry), func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+			common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, allowRetry)
 
-	retry := 0
-	param := &RetryParam{
-		Ctx:         ctx,
-		TokenGroup:  "auto",
-		ModelName:   modelName,
-		RequestPath: "/v1/chat/completions",
-		Retry:       &retry,
+			retry := 0
+			param := &RetryParam{
+				Ctx:         ctx,
+				TokenGroup:  "auto",
+				ModelName:   modelName,
+				RequestPath: "/v1/chat/completions",
+				Retry:       &retry,
+			}
+
+			first, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			require.NotNil(t, first)
+			assert.Equal(t, 2101, first.Id)
+			assert.Equal(t, "vip", selectedGroup)
+			assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+			assert.Empty(t, setting.GetAutoGroups(), "the selection must not depend on the global Auto list")
+
+			param.IncreaseRetry()
+			second, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			if !allowRetry {
+				require.Nil(t, second)
+				assert.Equal(t, "vip", selectedGroup)
+				return
+			}
+			require.NotNil(t, second)
+			assert.Equal(t, 2102, second.Id)
+			assert.Equal(t, "default", selectedGroup)
+			assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+		})
 	}
-
-	first, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
-	require.NoError(t, err)
-	require.NotNil(t, first)
-	assert.Equal(t, 2101, first.Id)
-	assert.Equal(t, "vip", selectedGroup)
-	assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
-	assert.Empty(t, setting.GetAutoGroups(), "the selection must not depend on the global Auto list")
-
-	param.IncreaseRetry()
-	second, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
-	require.NoError(t, err)
-	require.NotNil(t, second)
-	assert.Equal(t, 2102, second.Id)
-	assert.Equal(t, "default", selectedGroup)
-	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 }

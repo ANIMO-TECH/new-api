@@ -50,9 +50,14 @@ func configuredAffinityContext(c *gin.Context, channel *model.Channel, modelName
 	if value == "" {
 		return channelAffinityMeta{}, false
 	}
-	key := common.GenerateHMAC(fmt.Sprintf("%d|%q|%q|%q|%q|%q", c.GetInt("id"), group, modelName, source.Type, field, value))
+	keyInput := fmt.Sprintf("%d|%q|%q|%q|%q|%q", c.GetInt("id"), group, modelName, source.Type, field, value)
+	priority := channel.GetPriority()
+	key := common.GenerateHMAC(fmt.Sprintf("%s|%d", keyInput, priority))
 	return channelAffinityMeta{
 		CacheKey:       key,
+		LegacyCacheKey: common.GenerateHMAC(keyInput),
+		ChannelID:      channel.Id,
+		Priority:       priority,
 		TTLSeconds:     policy.TTLSeconds,
 		RuleName:       "channel",
 		KeySourceType:  source.Type,
@@ -65,7 +70,21 @@ func configuredAffinityContext(c *gin.Context, channel *model.Channel, modelName
 	}, true
 }
 
-func GetConfiguredAffinityChannel(c *gin.Context, modelName string, groups []string) (*model.Channel, string) {
+// selectChannelByAffinity applies affinity within the priority chosen by normal routing.
+func selectChannelByAffinity(param *RetryParam, selected *model.Channel, group string, attempted []int) *model.Channel {
+	c := param.Ctx
+	ClearConfiguredAffinity(c)
+	if selected == nil || c.Request == nil || c.GetBool(configuredAffinityCacheUnavailable) {
+		return selected
+	}
+	channels, err := model.GetConfiguredAffinityCandidates(group, param.ModelName, param.RequestPath, selected.GetPriority())
+	if err != nil {
+		return selected
+	}
+	excluded := make(map[int]struct{}, len(attempted))
+	for _, id := range attempted {
+		excluded[id] = struct{}{}
+	}
 	type candidate struct {
 		channel *model.Channel
 		meta    channelAffinityMeta
@@ -73,60 +92,67 @@ func GetConfiguredAffinityChannel(c *gin.Context, modelName string, groups []str
 	var eligible []candidate
 	var keys []string
 	seenKeys := make(map[string]struct{})
-	for _, group := range groups {
-		channels, err := model.GetConfiguredAffinityCandidates(group, modelName, c.Request.URL.Path)
-		if err != nil {
+	for _, channel := range channels {
+		if _, tried := excluded[channel.Id]; tried {
 			continue
 		}
-		for _, channel := range channels {
-			meta, ok := configuredAffinityContext(c, channel, modelName, group)
-			if !ok {
-				continue
-			}
-			eligible = append(eligible, candidate{channel: channel, meta: meta})
-			if _, seen := seenKeys[meta.CacheKey]; !seen {
-				seenKeys[meta.CacheKey] = struct{}{}
-				keys = append(keys, meta.CacheKey)
+		meta, ok := configuredAffinityContext(c, channel, param.ModelName, group)
+		if !ok {
+			continue
+		}
+		eligible = append(eligible, candidate{channel: channel, meta: meta})
+		for _, key := range [...]string{meta.CacheKey, meta.LegacyCacheKey} {
+			if _, seen := seenKeys[key]; !seen {
+				seenKeys[key] = struct{}{}
+				keys = append(keys, key)
 			}
 		}
 	}
 	if len(keys) == 0 {
-		return nil, ""
+		return selected
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), configuredAffinityCacheBudget)
 	defer cancel()
 	bindings, err := configuredAffinityCache().GetMany(ctx, keys)
 	if err != nil {
 		c.Set(configuredAffinityCacheUnavailable, true)
-		return nil, ""
+		return selected
 	}
-	for _, item := range eligible {
+	var legacy *candidate
+	var selectedMeta *channelAffinityMeta
+	for i := range eligible {
+		item := &eligible[i]
 		if bindings[item.meta.CacheKey] == item.channel.Id {
 			setChannelAffinityContext(c, item.meta)
-			MarkChannelAffinityUsed(c, item.meta.UsingGroup, item.channel.Id)
-			return item.channel, item.meta.UsingGroup
+			MarkChannelAffinityUsed(c, group, item.channel.Id)
+			return item.channel
+		}
+		if legacy == nil && bindings[item.meta.CacheKey] == 0 && bindings[item.meta.LegacyCacheKey] == item.channel.Id {
+			legacy = item
+		}
+		if item.channel.Id == selected.Id {
+			selectedMeta = &item.meta
 		}
 	}
-	return nil, ""
-}
-
-func PrepareConfiguredAffinity(c *gin.Context, channel *model.Channel, modelName, group string) {
-	if channel == nil || c.GetBool(configuredAffinityCacheUnavailable) || IsChannelSelectedByAffinity(c, channel.Id) {
-		return
+	if legacy != nil {
+		setChannelAffinityContext(c, legacy.meta)
+		MarkChannelAffinityUsed(c, group, legacy.channel.Id)
+		return legacy.channel
 	}
-	if meta, ok := configuredAffinityContext(c, channel, modelName, group); ok {
-		setChannelAffinityContext(c, meta)
+	if selectedMeta != nil {
+		setChannelAffinityContext(c, *selectedMeta)
 	}
+	return selected
 }
 
 func RecordConfiguredAffinity(c *gin.Context, channelID int) {
-	key, ttlSeconds, ok := getChannelAffinityContext(c)
-	if !ok {
+	meta, ok := getChannelAffinityMeta(c)
+	if !ok || meta.ChannelID != channelID || c.Request.Context().Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), configuredAffinityCacheBudget)
 	defer cancel()
-	if err := configuredAffinityCache().SetWithTTLContext(ctx, key, channelID, time.Duration(ttlSeconds)*time.Second); err != nil {
+	if err := configuredAffinityCache().SetWithTTLContext(ctx, meta.CacheKey, channelID, time.Duration(meta.TTLSeconds)*time.Second); err != nil {
 		common.SysError("could not record channel affinity: " + err.Error())
 	}
 }

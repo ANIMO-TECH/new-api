@@ -46,6 +46,8 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 		name         string
 		retryCount   *int
 		seed         bool
+		seedTiers    bool
+		memoryCache  bool
 		autoBan      bool
 		responses    []int
 		want         []string
@@ -60,6 +62,8 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 		{name: "a cache miss uses normal fallback", responses: []int{502, 200}, want: []string{"primary", "backup"}},
 		{name: "explicit zero uses normal fallback", retryCount: common.GetPointer(0), seed: true, responses: []int{502, 200}, want: []string{"primary", "backup"}},
 		{name: "both fallback attempts remain available", retryCount: common.GetPointer(1), seed: true, autoBan: true, responses: []int{502, 502, 502, 200}, want: []string{"primary", "primary", "backup", "last"}, wantDisabled: true},
+		{name: "fallback binding survives primary recovery and has its own retry", seedTiers: true, responses: []int{502, 502, 502, 200}, want: []string{"primary", "backup", "primary", "primary", "primary", "backup", "backup"}},
+		{name: "fallback binding survives primary recovery with memory cache", seedTiers: true, memoryCache: true, responses: []int{502, 502, 502, 200}, want: []string{"primary", "backup", "primary", "primary", "primary", "backup", "backup"}},
 		{name: "missing usage after writing stream retries the preferred channel", seed: true, responses: []int{502, 200}, want: []string{"primary", "primary"}, stream: true},
 		{name: "health statistics ignore 400 by default", autoBan: true, responses: []int{400}, want: []string{"primary"}, wantStatus: 400},
 		{name: "an empty ignore list counts 400 as a channel failure", autoBan: true, responses: []int{400}, want: []string{"primary"}, wantStatus: 400, ignoredCodes: &[]int{}, wantDisabled: true},
@@ -67,6 +71,8 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupModelListControllerTestDB(t)
+			common.MemoryCacheEnabled = tc.memoryCache
+			t.Cleanup(func() { common.MemoryCacheEnabled = false })
 			require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelHealthState{}))
 			user := model.User{Username: "affinity-retry", Status: common.UserStatusEnabled, Group: "default", Role: common.RoleRootUser}
 			require.NoError(t, db.Create(&user).Error)
@@ -76,6 +82,9 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 			responses := tc.responses
 			if tc.seed {
 				responses = append([]int{http.StatusOK}, responses...)
+			}
+			if tc.seedTiers {
+				responses = append([]int{http.StatusBadGateway, http.StatusOK, http.StatusOK}, responses...)
 			}
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
@@ -115,7 +124,7 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 					BaseURL: common.GetPointer(upstream.URL), Priority: common.GetPointer(int64(3 - i)),
 					AutoBan: common.GetPointer(0),
 				}
-				if i == 0 {
+				if i == 0 || (i == 1 && tc.seedTiers) {
 					settings := dto.ChannelSettings{
 						AffinityRetryCount: tc.retryCount,
 						ChannelAffinity:    &dto.ChannelAffinityPolicy{Enabled: true, KeySource: "gjson", KeyName: "prompt_cache_key", TTLSeconds: 3600},
@@ -132,6 +141,7 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 				}
 				require.NoError(t, channel.Insert())
 			}
+			model.InitChannelCache()
 
 			router := gin.New()
 			router.POST("/v1/chat/completions", func(c *gin.Context) {
@@ -158,6 +168,10 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 			}
 			if tc.seed {
 				call(http.StatusOK)
+			}
+			if tc.seedTiers {
+				call(http.StatusOK) // Establish the fallback binding after the primary fails.
+				call(http.StatusOK) // Return to the primary and establish its separate binding.
 			}
 			wantStatus := tc.wantStatus
 			if wantStatus == 0 {
@@ -211,10 +225,12 @@ func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
 	require.NoError(t, optedOut.Insert())
 
 	router := gin.New()
+	var hits []bool
 	router.POST(route, func(c *gin.Context) {
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		c.Next()
 	}, middleware.Distribute(), func(c *gin.Context) {
+		hits = append(hits, service.IsChannelSelectedByAffinity(c, c.GetInt("channel_id")))
 		c.String(http.StatusOK, "%d", c.GetInt("channel_id"))
 	})
 
@@ -224,28 +240,20 @@ func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
 		req.Header.Set("X-Affinity-Test", key)
 		return req
 	}
-	cacheContext := func(model, key string) *gin.Context {
-		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-		ctx.Request = makeRequest(model, key)
-		return ctx
-	}
 	key := fmt.Sprint(time.Now().UnixNano())
-	ctx := cacheContext(modelName, key)
-	service.PrepareConfiguredAffinity(ctx, &preferred, modelName, "default")
-	service.RecordConfiguredAffinity(ctx, preferred.Id)
-	cached, _ := service.GetConfiguredAffinityChannel(cacheContext(modelName, key), modelName, []string{"default"})
-	require.NotNil(t, cached)
-	require.Equal(t, preferred.Id, cached.Id)
-
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, makeRequest(modelName, key))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, fmt.Sprint(preferred.Id), rec.Body.String())
-
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, makeRequest(optedOutOnly, key+"-only"))
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, fmt.Sprint(optedOut.Id), rec.Body.String())
-	cached, _ = service.GetConfiguredAffinityChannel(cacheContext(optedOutOnly, key+"-only"), optedOutOnly, []string{"default"})
-	require.Nil(t, cached)
+	for _, test := range []struct {
+		model   string
+		channel int
+	}{
+		{modelName, preferred.Id},
+		{modelName, preferred.Id},
+		{optedOutOnly, optedOut.Id},
+		{optedOutOnly, optedOut.Id},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeRequest(test.model, key))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, fmt.Sprint(test.channel), rec.Body.String())
+	}
+	require.Equal(t, []bool{false, true, false, false}, hits)
 }

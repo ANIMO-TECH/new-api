@@ -22,21 +22,21 @@ func affinityConfigTestChannel(id int, tag string, priority int64, enabled bool)
 	return channel
 }
 
-func TestChannelAffinityPriorityRejectsTagEditAndKeepsAbilities(t *testing.T) {
+func TestChannelAffinityAllowsTagPriorityEditAndUpdatesAbilities(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	a := affinityConfigTestChannel(610, "pool-a", 30, true)
 	b := affinityConfigTestChannel(611, "pool-b", 30, true)
 	require.NoError(t, model.BatchInsertChannels([]model.Channel{a, b}))
-	require.ErrorContains(t, model.EditChannelByTag("pool-b", nil, nil, nil, nil, common.GetPointer(int64(20)), nil, nil, nil), "只能在一个优先级")
+	require.NoError(t, model.EditChannelByTag("pool-b", nil, nil, nil, nil, common.GetPointer(int64(20)), nil, nil, nil))
 	var saved model.Channel
 	require.NoError(t, db.First(&saved, b.Id).Error)
-	require.EqualValues(t, 30, saved.GetPriority())
+	require.EqualValues(t, 20, saved.GetPriority())
 	var ability model.Ability
 	require.NoError(t, db.Where("channel_id = ?", b.Id).Take(&ability).Error)
-	require.EqualValues(t, 30, *ability.Priority)
+	require.EqualValues(t, 20, *ability.Priority)
 }
 
-func TestChannelAffinityPriorityRejectsConcurrentConflictingEnables(t *testing.T) {
+func TestChannelAffinityAllowsConcurrentEnablesAtDifferentPriorities(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -60,12 +60,12 @@ func TestChannelAffinityPriorityRejectsConcurrentConflictingEnables(t *testing.T
 	}
 	ready.Wait()
 	close(start)
-	first, second := <-results, <-results
-	if first == nil {
-		require.ErrorContains(t, second, "只能在一个优先级")
-	} else {
-		require.NoError(t, second)
-		require.ErrorContains(t, first, "只能在一个优先级")
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	for _, channel := range []model.Channel{a, b} {
+		var saved model.Channel
+		require.NoError(t, db.First(&saved, channel.Id).Error)
+		require.True(t, saved.GetSetting().ChannelAffinity.Enabled)
 	}
 }
 
@@ -96,7 +96,7 @@ func TestMigrateChannelRequestOverrideRulesPreservesSettingsAndRemovesGlobalOpti
 	require.Zero(t, count)
 }
 
-func TestChannelAffinityPriorityRejectsConflictsFromUpstreamModelSync(t *testing.T) {
+func TestChannelAffinityAllowsUpstreamModelSyncAcrossPriorities(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	a := affinityConfigTestChannel(610, "pool-a", 30, true)
 	b := affinityConfigTestChannel(611, "pool-b", 20, true)
@@ -104,14 +104,14 @@ func TestChannelAffinityPriorityRejectsConflictsFromUpstreamModelSync(t *testing
 	require.NoError(t, model.BatchInsertChannels([]model.Channel{a, b}))
 	b.Models = "another-model,agent-advoo"
 	settings := dto.ChannelOtherSettings{UpstreamModelUpdateAutoSyncEnabled: true}
-	require.ErrorContains(t, updateChannelUpstreamModelSettings(&b, settings, true), "只能在一个优先级")
+	require.NoError(t, updateChannelUpstreamModelSettings(&b, settings, true))
 
 	var saved model.Channel
 	require.NoError(t, db.First(&saved, b.Id).Error)
-	require.Equal(t, "another-model", saved.Models)
+	require.Equal(t, "another-model,agent-advoo", saved.Models)
 	var models []string
 	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", b.Id).Pluck("model", &models).Error)
-	require.Equal(t, []string{"another-model"}, models)
+	require.ElementsMatch(t, []string{"another-model", "agent-advoo"}, models)
 }
 
 func TestChannelAffinitySkipsDatabaseQueriesForUnconfiguredRoute(t *testing.T) {
@@ -126,7 +126,7 @@ func TestChannelAffinitySkipsDatabaseQueriesForUnconfiguredRoute(t *testing.T) {
 	var queries int
 	require.NoError(t, db.Callback().Query().Before("gorm:query").
 		Register("test:count_affinity_routing_queries", func(*gorm.DB) { queries++ }))
-	result, err := model.GetConfiguredAffinityCandidates("default", "agent-advoo", "/v1/responses")
+	result, err := model.GetConfiguredAffinityCandidates("default", "agent-advoo", "/v1/responses", 30)
 	require.NoError(t, err)
 	require.Empty(t, result)
 	require.Zero(t, queries)
