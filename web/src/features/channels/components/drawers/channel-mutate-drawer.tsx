@@ -290,6 +290,7 @@ const SENSITIVE_FORM_FIELDS = [
   'codex_oauth_token_url',
   'billing_ratio',
   'affinity_retry_count',
+  'disable_channel_affinity',
   'http_protocol',
   'http2_connection_shards',
   'pass_through_body_enabled',
@@ -341,6 +342,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
+    values.disable_channel_affinity ||
     (values.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     values.proxy?.trim() ||
@@ -748,6 +750,7 @@ export function ChannelMutateDrawer({
   const currentTestModel = form.watch('test_model')
   const currentAutoBan = form.watch('auto_ban')
   const currentAffinityRetryCount = form.watch('affinity_retry_count')
+  const currentDisableChannelAffinity = form.watch('disable_channel_affinity')
   const currentTag = form.watch('tag')
   const currentRemark = form.watch('remark')
   const currentStatusCodeMapping = form.watch('status_code_mapping')
@@ -1020,6 +1023,7 @@ export function ChannelMutateDrawer({
   const routingStrategyConfigured = Boolean(
     currentPriority ||
     currentWeight ||
+    currentDisableChannelAffinity ||
     (currentAffinityRetryCount ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     currentTestModel?.trim() ||
@@ -3863,6 +3867,32 @@ export function ChannelMutateDrawer({
                                     )}
                                   </FormDescription>
                                   <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+
+                            <FormField
+                              control={form.control}
+                              name='disable_channel_affinity'
+                              render={({ field }) => (
+                                <FormItem className='flex items-center justify-between gap-4'>
+                                  <div className='space-y-1'>
+                                    <FormLabel>
+                                      {t('Disable channel affinity')}
+                                    </FormLabel>
+                                    <FormDescription>
+                                      {t(
+                                        'This channel stays available for normal routing and is excluded from channel affinity.'
+                                      )}
+                                    </FormDescription>
+                                  </div>
+                                  <FormControl>
+                                    <Switch
+                                      checked={field.value ?? false}
+                                      onCheckedChange={field.onChange}
+                                      disabled={sensitiveLocked || isSubmitting}
+                                    />
+                                  </FormControl>
                                 </FormItem>
                               )}
                             />

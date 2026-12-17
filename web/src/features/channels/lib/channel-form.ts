@@ -321,6 +321,7 @@ export const channelFormSchema = z
       .max(MAX_CHANNEL_AFFINITY_RETRIES)
       .optional(),
     pass_through_body_enabled: z.boolean().optional(),
+    disable_channel_affinity: z.boolean().optional(),
     chat_to_responses_mode: z.enum(['off', 'all', 'selected']).optional(),
     chat_to_responses_models: z.array(z.string()).optional(),
     system_prompt: z.string().optional(),
@@ -513,6 +514,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
   affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
+  disable_channel_affinity: false,
   pass_through_body_enabled: false,
   chat_to_responses_mode: 'off',
   chat_to_responses_models: [],
@@ -558,6 +560,7 @@ export function transformChannelToFormDefaults(
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
     affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
+    disable_channel_affinity: false,
     pass_through_body_enabled: false,
     chat_to_responses_mode: 'off' as NonNullable<
       ChannelFormValues['chat_to_responses_mode']
@@ -585,6 +588,7 @@ export function transformChannelToFormDefaults(
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         affinity_retry_count:
           parsed.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES,
+        disable_channel_affinity: parsed.disable_channel_affinity ?? false,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         chat_to_responses_mode: compatibility?.mode ?? 'off',
         chat_to_responses_models: compatibility?.models ?? [],
@@ -724,6 +728,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     formData.affinity_retry_count !== DEFAULT_CHANNEL_AFFINITY_RETRIES
   ) {
     settingObj.affinity_retry_count = formData.affinity_retry_count
+  }
+  if (formData.disable_channel_affinity) {
+    settingObj.disable_channel_affinity = true
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)
