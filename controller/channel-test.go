@@ -194,15 +194,6 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)
 
-	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, testModel)
-	if newAPIError != nil {
-		return testResult{
-			context:     c,
-			localErr:    newAPIError,
-			newAPIError: newAPIError,
-		}
-	}
-
 	// Determine relay format based on endpoint type or request path
 	var relayFormat types.RelayFormat
 	if endpointType != "" {
@@ -262,6 +253,16 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				localErr:    fmt.Errorf("invalid custom test request: %w", err),
 				newAPIError: types.NewError(err, types.ErrorCodeInvalidRequest),
 			}
+		}
+	}
+
+	// Body-based override rules must see the parsed custom test request.
+	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, testModel)
+	if newAPIError != nil {
+		return testResult{
+			context:     c,
+			localErr:    newAPIError,
+			newAPIError: newAPIError,
 		}
 	}
 

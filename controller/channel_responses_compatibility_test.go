@@ -48,9 +48,20 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 		Id: 103, Type: constant.ChannelTypeOpenAI, Name: "local-probe", Key: "synthetic-probe-key", Group: "default",
 		BaseURL: common.GetPointer(upstream.URL), Models: "gpt-4o-mini,gpt-4o",
 		ModelMapping:    common.GetPointer(`{"gpt-4o-mini":"vendor-terra","gpt-4o":"vendor-chat"}`),
-		TestRequestBody: common.GetPointer(`{"messages":[{"role":"user","content":"synthetic channel probe"}]}`),
+		TestRequestBody: common.GetPointer(`{"messages":[{"role":"user","content":"synthetic channel probe"}],"prompt_cache_key":"probe-session"}`),
 	}
-	ch.SetSetting(dto.ChannelSettings{ChatToResponses: &dto.ChannelChatToResponses{Mode: dto.ChannelChatToResponsesSelected, Models: []string{"gpt-4o-mini"}}})
+	ch.SetSetting(dto.ChannelSettings{
+		ChatToResponses: &dto.ChannelChatToResponses{
+			Mode: dto.ChannelChatToResponsesSelected, Models: []string{"gpt-4o-mini"},
+		},
+		RequestOverrideRules: []dto.ChannelRequestOverrideRule{{
+			ModelRegex: []string{"^gpt-4o(-mini)?$"},
+			PathRegex:  []string{"^/v1/chat/completions$"},
+			KeySources: []dto.ChannelRequestOverrideKeySource{{Type: "gjson", Path: "prompt_cache_key"}},
+			ValueRegex: "^probe-session$",
+			Parameters: map[string]interface{}{"temperature": 0.25},
+		}},
+	})
 	for _, tc := range []struct {
 		model, endpoint, vendor string
 	}{
@@ -65,6 +76,7 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 			assert.Equal(t, tc.endpoint, req.Path)
 			assert.Equal(t, "Bearer synthetic-probe-key", req.Auth)
 			assert.Equal(t, tc.vendor, req.Body["model"])
+			assert.Equal(t, 0.25, req.Body["temperature"])
 			if tc.endpoint == "/v1/responses" {
 				assert.NotContains(t, req.Body, "messages")
 				assert.Contains(t, req.Body, "input")
