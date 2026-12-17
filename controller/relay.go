@@ -354,7 +354,7 @@ func shouldRetryAffinityChannel(c *gin.Context, info *relaycommon.RelayInfo, cha
 	if info.ChannelMeta == nil ||
 		used >= info.ChannelSetting.AffinityRetries() ||
 		!service.IsChannelSelectedByAffinity(c, channelID) ||
-		c.Writer.Written() || c.Request.Context().Err() != nil ||
+		c.Request.Context().Err() != nil ||
 		types.IsSkipRetryError(err) || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
 		return false
 	}

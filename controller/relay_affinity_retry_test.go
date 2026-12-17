@@ -36,9 +36,12 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 	originalAutoDisable := common.AutomaticDisableChannelEnabled
 	common.MemoryCacheEnabled, common.RetryTimes = false, 2
 	common.AutomaticDisableChannelEnabled = true
+	originalStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled, common.RetryTimes = originalMemoryCache, originalRetryTimes
 		common.AutomaticDisableChannelEnabled = originalAutoDisable
+		constant.StreamingTimeout = originalStreamingTimeout
 	})
 	originalDisableStatuses := operation_setting.AutomaticDisableStatusCodesToString()
 	require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString("502"))
@@ -64,13 +67,15 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 		autoBan    bool
 		responses  []int
 		want       []string
+		stream     bool
 	}{
-		{"default retry keeps the preferred channel enabled", nil, true, true, []int{502, 200}, []string{"primary", "primary"}},
-		{"configured count permits multiple retries", common.GetPointer(2), true, false, []int{502, 503, 200}, []string{"primary", "primary", "primary"}},
-		{"authentication failure moves to fallback", nil, true, false, []int{401, 200}, []string{"primary", "backup"}},
-		{"a cache miss uses normal fallback", nil, false, false, []int{502, 200}, []string{"primary", "backup"}},
-		{"explicit zero uses normal fallback", common.GetPointer(0), true, false, []int{502, 200}, []string{"primary", "backup"}},
-		{"both fallback attempts remain available", common.GetPointer(1), true, true, []int{502, 502, 502, 200}, []string{"primary", "primary", "backup", "last"}},
+		{"default retry keeps the preferred channel enabled", nil, true, true, []int{502, 200}, []string{"primary", "primary"}, false},
+		{"configured count permits multiple retries", common.GetPointer(2), true, false, []int{502, 503, 200}, []string{"primary", "primary", "primary"}, false},
+		{"authentication failure moves to fallback", nil, true, false, []int{401, 200}, []string{"primary", "backup"}, false},
+		{"a cache miss uses normal fallback", nil, false, false, []int{502, 200}, []string{"primary", "backup"}, false},
+		{"explicit zero uses normal fallback", common.GetPointer(0), true, false, []int{502, 200}, []string{"primary", "backup"}, false},
+		{"both fallback attempts remain available", common.GetPointer(1), true, true, []int{502, 502, 502, 200}, []string{"primary", "primary", "backup", "last"}, false},
+		{"missing usage after writing stream retries the preferred channel", nil, true, false, []int{502, 200}, []string{"primary", "primary"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupModelListControllerTestDB(t)
@@ -94,6 +99,18 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 					return
 				}
 				status := responses[len(attempts)-1]
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if status == http.StatusBadGateway {
+						fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"partial before retry"}}]}`)
+						fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+					} else {
+						fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"ok"}}]}`)
+						fmt.Fprintf(w, "data: %s\n\n", `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+					}
+					fmt.Fprint(w, "data: [DONE]\n\n")
+					return
+				}
 				w.WriteHeader(status)
 				if status != http.StatusOK {
 					fmt.Fprint(w, `{"error":{"message":"upstream test error","type":"upstream_error"}}`)
@@ -128,10 +145,11 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 			}, middleware.Distribute(), func(c *gin.Context) {
 				Relay(c, types.RelayFormatOpenAI)
 			})
-			call := func() {
+			call := func() string {
 				body, err := common.Marshal(map[string]any{
-					"model": modelName, "prompt_cache_key": t.Name(),
+					"model": modelName, "prompt_cache_key": t.Name() + "/" + upstream.URL,
 					"messages": []map[string]string{{"role": "user", "content": "test"}},
+					"stream":   tc.stream,
 				})
 				require.NoError(t, err)
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body)))
@@ -139,11 +157,15 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				return rec.Body.String()
 			}
 			if tc.seed {
 				call()
 			}
-			call()
+			body := call()
+			if tc.stream {
+				require.Contains(t, body, "partial before retry")
+			}
 			mu.Lock()
 			got := append([]string(nil), attempts...)
 			mu.Unlock()
