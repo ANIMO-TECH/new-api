@@ -125,7 +125,34 @@ describe('Per-channel Responses compatibility', () => {
   })
 })
 
-describe('Channel affinity retry count', () => {
+describe('Channel affinity settings', () => {
+  test('round-trips per-channel affinity opt-out', () => {
+    const setting = buildSettingJSON({ ...form, disable_channel_affinity: true })
+    const channel = channelSchema.parse({
+      ...transformFormDataToCreatePayload(form).channel,
+      id: 42,
+      status: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      setting,
+    })
+    const editing = transformChannelToFormDefaults(channel)
+
+    assert.equal(editing.disable_channel_affinity, true)
+    assert.equal(
+      JSON.parse(transformFormDataToUpdatePayload(editing, 42).setting || '{}')
+        .disable_channel_affinity,
+      true
+    )
+    assert.equal(
+      JSON.parse(buildSettingJSON({ ...editing, disable_channel_affinity: false }))
+        .disable_channel_affinity,
+      undefined
+    )
+  })
+
   test('uses one for an omitted count and preserves an explicit zero', () => {
     const original = transformFormDataToCreatePayload(form).channel
     const channel = channelSchema.parse({

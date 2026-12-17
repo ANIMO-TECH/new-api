@@ -185,3 +185,74 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
+	const route = "/v1/chat/completions"
+	const modelName = "test-affinity-opt-out"
+	const optedOutOnly = "test-affinity-opt-out-only"
+	setupModelListControllerTestDB(t)
+	originalMemoryCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = originalMemoryCache })
+
+	affinity := operation_setting.GetChannelAffinitySetting()
+	originalAffinity := *affinity
+	affinity.Enabled = true
+	affinity.Rules = []operation_setting.ChannelAffinityRule{{
+		Name:       t.Name(),
+		ModelRegex: []string{"^test-affinity-opt-out"},
+		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Affinity-Test"}},
+	}}
+	t.Cleanup(func() { *affinity = originalAffinity })
+
+	preferred := model.Channel{
+		Id: 510, Name: "preferred", Key: "test-preferred", Models: modelName, Group: "default",
+		Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(2)),
+	}
+	require.NoError(t, preferred.Insert())
+	optedOut := model.Channel{
+		Id: 511, Name: "opted-out", Key: "test-opted-out", Models: modelName + "," + optedOutOnly, Group: "default",
+		Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(1)),
+	}
+	optedOut.SetSetting(dto.ChannelSettings{DisableChannelAffinity: true})
+	require.NoError(t, optedOut.Insert())
+
+	router := gin.New()
+	router.POST(route, func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		c.Next()
+	}, middleware.Distribute(), func(c *gin.Context) {
+		c.String(http.StatusOK, "%d", c.GetInt("channel_id"))
+	})
+
+	makeRequest := func(model, key string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(fmt.Sprintf(`{"model":%q}`, model)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Affinity-Test", key)
+		return req
+	}
+	cacheContext := func(model, key string) *gin.Context {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = makeRequest(model, key)
+		return ctx
+	}
+	key := fmt.Sprint(time.Now().UnixNano())
+	ctx := cacheContext(modelName, key)
+	service.GetPreferredChannelByAffinity(ctx, modelName, "default")
+	service.RecordChannelAffinity(ctx, optedOut.Id)
+	cached, found := service.GetPreferredChannelByAffinity(cacheContext(modelName, key), modelName, "default")
+	require.True(t, found)
+	require.Equal(t, optedOut.Id, cached)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, makeRequest(modelName, key))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, fmt.Sprint(preferred.Id), rec.Body.String())
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, makeRequest(optedOutOnly, key+"-only"))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, fmt.Sprint(optedOut.Id), rec.Body.String())
+	_, found = service.GetPreferredChannelByAffinity(cacheContext(optedOutOnly, key+"-only"), optedOutOnly, "default")
+	require.False(t, found)
+}
