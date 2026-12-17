@@ -192,7 +192,15 @@ describe('Channel health policy', () => {
 })
 
 describe('Channel affinity settings', () => {
-  test('round-trips per-channel affinity opt-out', () => {
+  const activeAffinity = {
+    enabled: true,
+    key_source: 'request_header' as const,
+    key_name: 'Session-Id',
+    ttl_seconds: 120,
+  }
+
+
+  test('preserves a legacy opt-out for existing channel settings', () => {
     const setting = buildSettingJSON({ ...form, disable_channel_affinity: true })
     const channel = channelSchema.parse({
       ...transformFormDataToCreatePayload(form).channel,
@@ -243,7 +251,11 @@ describe('Channel affinity settings', () => {
         .affinity_retry_count,
       2
     )
-    const disabled = buildSettingJSON({ ...editing, affinity_retry_count: 0 })
+    const disabled = buildSettingJSON({
+      ...editing,
+      channel_affinity: activeAffinity,
+      affinity_retry_count: 0,
+    })
     assert.equal(JSON.parse(disabled).affinity_retry_count, 0)
     assert.equal(
       transformChannelToFormDefaults({ ...channel, setting: disabled })
@@ -262,7 +274,7 @@ describe('Channel affinity settings', () => {
   test('rejects negative, fractional, and out-of-range counts', () => {
     for (const count of [-1, 0.5, 11]) {
       assert.equal(
-        channelFormSchema.safeParse({ ...form, affinity_retry_count: count })
+        channelFormSchema.safeParse({ ...form, channel_affinity: activeAffinity, affinity_retry_count: count })
           .success,
         false
       )

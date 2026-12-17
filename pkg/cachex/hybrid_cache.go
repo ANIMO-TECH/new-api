@@ -108,22 +108,56 @@ func (c *HybridCache[V]) Get(key string) (value V, found bool, err error) {
 	return c.memCache().Get(full)
 }
 
+// GetMany reads one snapshot of several keys with the caller's time budget.
+func (c *HybridCache[V]) GetMany(ctx context.Context, keys []string) (map[string]V, error) {
+	found := make(map[string]V, len(keys))
+	if len(keys) == 0 {
+		return found, nil
+	}
+	if !c.redisOn() {
+		for _, key := range keys {
+			if value, ok, err := c.memCache().Get(c.ns.FullKey(key)); err == nil && ok {
+				found[key] = value
+			}
+		}
+		return found, nil
+	}
+	fullKeys := make([]string, len(keys))
+	for i, key := range keys {
+		fullKeys[i] = c.ns.FullKey(key)
+	}
+	values, err := c.redis.MGet(ctx, fullKeys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	for i, value := range values {
+		if raw, ok := value.(string); ok {
+			if decoded, err := c.redisCodec.Decode(raw); err == nil {
+				found[keys[i]] = decoded
+			}
+		}
+	}
+	return found, nil
+}
+
 func (c *HybridCache[V]) SetWithTTL(key string, v V, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+	return c.SetWithTTLContext(ctx, key, v, ttl)
+}
+
+func (c *HybridCache[V]) SetWithTTLContext(ctx context.Context, key string, v V, ttl time.Duration) error {
 	full := c.ns.FullKey(key)
 	if full == "" {
 		return nil
 	}
-
 	if c.redisOn() {
 		raw, err := c.redisCodec.Encode(v)
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
-		defer cancel()
 		return c.redis.Set(ctx, full, raw, ttl).Err()
 	}
-
 	c.memCache().SetWithTTL(full, v, ttl)
 	return nil
 }

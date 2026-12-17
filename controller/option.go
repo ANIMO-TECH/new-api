@@ -81,7 +81,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" {
+		if k == "theme.frontend" || model.IsRetiredChannelAffinityOption(k) {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -129,6 +129,10 @@ func UpdateOption(c *gin.Context) {
 			"success": false,
 			"message": "无效的参数",
 		})
+		return
+	}
+	if model.IsRetiredChannelAffinityOption(option.Key) {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
 	switch option.Value.(type) {

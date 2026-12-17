@@ -85,6 +85,8 @@ export interface ChannelSettings {
   billing_ratio?: number
   affinity_retry_count?: number
   disable_channel_affinity?: boolean
+  channel_affinity?: ChannelAffinityPolicy
+  request_override_rules?: Record<string, unknown>[]
   health_policy?: ChannelHealthPolicy
   force_format?: boolean
   thinking_to_content?: boolean
@@ -99,6 +101,13 @@ export interface ChannelSettings {
   system_prompt_override?: boolean
   http_protocol?: 'auto' | 'http1' | string
   http2_connection_shards?: number
+}
+
+export interface ChannelAffinityPolicy {
+  enabled: boolean
+  key_source: 'request_header' | 'gjson'
+  key_name: string
+  ttl_seconds: number
 }
 
 export interface ChannelHealthPolicy {

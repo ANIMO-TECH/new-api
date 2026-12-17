@@ -191,7 +191,7 @@ func InitOptionMap() {
 func loadOptionsFromDatabase() {
 	options, _ := AllOption()
 	for _, option := range options {
-		if option.Key == legacyChannelResponsesOption {
+		if option.Key == legacyChannelResponsesOption || IsRetiredChannelAffinityOption(option.Key) {
 			continue
 		}
 		err := updateOptionMap(option.Key, option.Value)

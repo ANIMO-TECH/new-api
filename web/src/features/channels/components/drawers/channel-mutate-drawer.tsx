@@ -194,6 +194,7 @@ import {
   ChannelEditorLoadingState,
   ChannelModelsSection,
 } from './sections'
+import { ChannelAffinityFields } from './sections/channel-affinity-fields'
 import { ChannelHealthPolicyFields } from './sections/channel-health-policy-fields'
 
 type ChannelMutateDrawerProps = {
@@ -280,6 +281,7 @@ const SENSITIVE_FORM_FIELDS = [
   'key_mode',
   'param_override',
   'header_override',
+  'request_override_rules_json',
   'settings',
   'setting',
   'advanced_custom',
@@ -293,7 +295,7 @@ const SENSITIVE_FORM_FIELDS = [
   'codex_oauth_token_url',
   'billing_ratio',
   'affinity_retry_count',
-  'disable_channel_affinity',
+  'channel_affinity',
   'health_policy',
   'http_protocol',
   'http2_connection_shards',
@@ -340,13 +342,14 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
   return Boolean(
     hasConfiguredOverrideValue(values.param_override) ||
     hasConfiguredOverrideValue(values.header_override) ||
+    hasConfiguredOverrideValue(values.request_override_rules_json) ||
     values.advanced_custom?.trim() ||
     hasConfiguredOverrideValue(values.status_code_mapping) ||
     values.tag?.trim() ||
     values.remark?.trim() ||
     values.priority ||
     values.weight ||
-    values.disable_channel_affinity ||
+    values.channel_affinity?.enabled ||
     values.health_policy ||
     (values.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
@@ -758,12 +761,13 @@ export function ChannelMutateDrawer({
   const currentAutoBan = form.watch('auto_ban')
   const currentHealthPolicy = form.watch('health_policy')
   const currentAffinityRetryCount = form.watch('affinity_retry_count')
-  const currentDisableChannelAffinity = form.watch('disable_channel_affinity')
+  const currentChannelAffinityEnabled = form.watch('channel_affinity.enabled')
   const currentTag = form.watch('tag')
   const currentRemark = form.watch('remark')
   const currentStatusCodeMapping = form.watch('status_code_mapping')
   const currentParamOverride = form.watch('param_override')
   const currentHeaderOverride = form.watch('header_override')
+  const currentRequestOverrideRules = form.watch('request_override_rules_json')
   const currentForceFormat = form.watch('force_format')
   const currentThinkingToContent = form.watch('thinking_to_content')
   const currentPassThroughBodyEnabled = form.watch('pass_through_body_enabled')
@@ -1031,7 +1035,7 @@ export function ChannelMutateDrawer({
   const routingStrategyConfigured = Boolean(
     currentPriority ||
     currentWeight ||
-    currentDisableChannelAffinity ||
+    currentChannelAffinityEnabled ||
     (currentAffinityRetryCount ?? DEFAULT_CHANNEL_AFFINITY_RETRIES) !==
       DEFAULT_CHANNEL_AFFINITY_RETRIES ||
     currentTestModel?.trim()
@@ -1047,7 +1051,8 @@ export function ChannelMutateDrawer({
   const overrideRulesConfigured = Boolean(
     hasConfiguredOverrideValue(currentStatusCodeMapping) ||
     hasConfiguredOverrideValue(currentParamOverride) ||
-    hasConfiguredOverrideValue(currentHeaderOverride)
+    hasConfiguredOverrideValue(currentHeaderOverride) ||
+    hasConfiguredOverrideValue(currentRequestOverrideRules)
   )
   const extraSettingsConfigured = Boolean(
     currentForceFormat ||
@@ -3850,6 +3855,10 @@ export function ChannelMutateDrawer({
                               />
                             </div>
 
+                            <ChannelAffinityFields
+                              disabled={sensitiveLocked || isSubmitting}
+                            />
+                            {currentChannelAffinityEnabled && (
                             <FormField
                               control={form.control}
                               name='affinity_retry_count'
@@ -3889,31 +3898,7 @@ export function ChannelMutateDrawer({
                               )}
                             />
 
-                            <FormField
-                              control={form.control}
-                              name='disable_channel_affinity'
-                              render={({ field }) => (
-                                <FormItem className='flex items-center justify-between gap-4'>
-                                  <div className='space-y-1'>
-                                    <FormLabel>
-                                      {t('Disable channel affinity')}
-                                    </FormLabel>
-                                    <FormDescription>
-                                      {t(
-                                        'This channel stays available for normal routing and is excluded from channel affinity.'
-                                      )}
-                                    </FormDescription>
-                                  </div>
-                                  <FormControl>
-                                    <Switch
-                                      checked={field.value ?? false}
-                                      onCheckedChange={field.onChange}
-                                      disabled={sensitiveLocked || isSubmitting}
-                                    />
-                                  </FormControl>
-                                </FormItem>
-                              )}
-                            />
+                            )}
 
                             <FormField
                               control={form.control}
@@ -4415,6 +4400,31 @@ export function ChannelMutateDrawer({
                                       </code>{' '}
                                       — {t('Client header value')}
                                     </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                              <FormField
+                                control={form.control}
+                                name='request_override_rules_json'
+                                render={({ field }) => (
+                                  <FormItem className='space-y-3 border-t pt-4'>
+                                    <FormLabel>{t('Conditional request overrides')}</FormLabel>
+                                    <FormDescription>
+                                      {t('Apply request overrides when the model, path, and request fields match.')}
+                                    </FormDescription>
+                                    <FormControl>
+                                      <JsonCodeEditor
+                                        value={field.value || ''}
+                                        onChange={field.onChange}
+                                        name={field.name}
+                                        onBlur={field.onBlur}
+                                        textareaRef={field.ref}
+                                        disabled={sensitiveLocked || isSubmitting}
+                                        placeholder='[]'
+                                        heightClassName='h-40 min-h-40 max-h-40'
+                                      />
+                                    </FormControl>
                                     <FormMessage />
                                   </FormItem>
                                 )}

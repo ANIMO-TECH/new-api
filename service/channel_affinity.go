@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"hash/fnv"
 	"regexp"
 	"strconv"
@@ -24,17 +23,12 @@ const (
 	ginKeyChannelAffinityTTLSeconds = "channel_affinity_ttl_seconds"
 	ginKeyChannelAffinityMeta       = "channel_affinity_meta"
 	ginKeyChannelAffinityLogInfo    = "channel_affinity_log_info"
-	ginKeyChannelAffinitySkipRetry  = "channel_affinity_skip_retry_on_failure"
 	ginKeyChannelAffinitySelectedID = "channel_affinity_selected_id"
 
-	channelAffinityCacheNamespace           = "new-api:channel_affinity:v1"
 	channelAffinityUsageCacheStatsNamespace = "new-api:channel_affinity_usage_cache_stats:v1"
 )
 
 var (
-	channelAffinityCacheOnce sync.Once
-	channelAffinityCache     *cachex.HybridCache[int]
-
 	channelAffinityUsageCacheStatsOnce  sync.Once
 	channelAffinityUsageCacheStatsCache *cachex.HybridCache[ChannelAffinityUsageCacheCounters]
 
@@ -45,8 +39,6 @@ type channelAffinityMeta struct {
 	CacheKey       string
 	TTLSeconds     int
 	RuleName       string
-	SkipRetry      bool
-	ParamTemplate  map[string]interface{}
 	KeySourceType  string
 	KeySourceKey   string
 	KeySourcePath  string
@@ -69,182 +61,6 @@ const (
 	cacheTokenRateModeCachedOverPromptPlusCached = "cached_over_prompt_plus_cached"
 	cacheTokenRateModeMixed                      = "mixed"
 )
-
-type ChannelAffinityCacheStats struct {
-	Enabled       bool           `json:"enabled"`
-	Total         int            `json:"total"`
-	Unknown       int            `json:"unknown"`
-	ByRuleName    map[string]int `json:"by_rule_name"`
-	CacheCapacity int            `json:"cache_capacity"`
-	CacheAlgo     string         `json:"cache_algo"`
-}
-
-func getChannelAffinityCache() *cachex.HybridCache[int] {
-	channelAffinityCacheOnce.Do(func() {
-		setting := operation_setting.GetChannelAffinitySetting()
-		capacity := setting.MaxEntries
-		if capacity <= 0 {
-			capacity = 100_000
-		}
-		defaultTTLSeconds := setting.DefaultTTLSeconds
-		if defaultTTLSeconds <= 0 {
-			defaultTTLSeconds = 3600
-		}
-
-		channelAffinityCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
-			Namespace: cachex.Namespace(channelAffinityCacheNamespace),
-			Redis:     common.RDB,
-			RedisEnabled: func() bool {
-				return common.RedisEnabled && common.RDB != nil
-			},
-			RedisCodec: cachex.IntCodec{},
-			Memory: func() *hot.HotCache[string, int] {
-				return hot.NewHotCache[string, int](hot.LRU, capacity).
-					WithTTL(time.Duration(defaultTTLSeconds) * time.Second).
-					WithJanitor().
-					Build()
-			},
-		})
-	})
-	return channelAffinityCache
-}
-
-func GetChannelAffinityCacheStats() ChannelAffinityCacheStats {
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return ChannelAffinityCacheStats{
-			Enabled:    false,
-			Total:      0,
-			Unknown:    0,
-			ByRuleName: map[string]int{},
-		}
-	}
-
-	cache := getChannelAffinityCache()
-	mainCap, _ := cache.Capacity()
-	mainAlgo, _ := cache.Algorithm()
-
-	rules := setting.Rules
-	ruleByName := make(map[string]operation_setting.ChannelAffinityRule, len(rules))
-	for _, r := range rules {
-		name := strings.TrimSpace(r.Name)
-		if name == "" {
-			continue
-		}
-		if !r.IncludeRuleName {
-			continue
-		}
-		ruleByName[name] = r
-	}
-
-	byRuleName := make(map[string]int, len(ruleByName))
-	for name := range ruleByName {
-		byRuleName[name] = 0
-	}
-
-	keys, err := cache.Keys()
-	if err != nil {
-		common.SysError(fmt.Sprintf("channel affinity cache list keys failed: err=%v", err))
-		keys = nil
-	}
-	total := len(keys)
-	unknown := 0
-	for _, k := range keys {
-		prefix := channelAffinityCacheNamespace + ":"
-		if !strings.HasPrefix(k, prefix) {
-			unknown++
-			continue
-		}
-		rest := strings.TrimPrefix(k, prefix)
-		parts := strings.Split(rest, ":")
-		if len(parts) < 2 {
-			unknown++
-			continue
-		}
-		ruleName := parts[0]
-		rule, ok := ruleByName[ruleName]
-		if !ok {
-			unknown++
-			continue
-		}
-		if rule.IncludeModelName {
-			if len(parts) < 3 {
-				unknown++
-				continue
-			}
-		}
-		if rule.IncludeUsingGroup {
-			minParts := 3
-			if rule.IncludeModelName {
-				minParts = 4
-			}
-			if len(parts) < minParts {
-				unknown++
-				continue
-			}
-		}
-		byRuleName[ruleName]++
-	}
-
-	return ChannelAffinityCacheStats{
-		Enabled:       setting.Enabled,
-		Total:         total,
-		Unknown:       unknown,
-		ByRuleName:    byRuleName,
-		CacheCapacity: mainCap,
-		CacheAlgo:     mainAlgo,
-	}
-}
-
-func ClearChannelAffinityCacheAll() int {
-	cache := getChannelAffinityCache()
-	keys, err := cache.Keys()
-	if err != nil {
-		common.SysError(fmt.Sprintf("channel affinity cache list keys failed: err=%v", err))
-		keys = nil
-	}
-	if len(keys) > 0 {
-		if _, err := cache.DeleteMany(keys); err != nil {
-			common.SysError(fmt.Sprintf("channel affinity cache delete many failed: err=%v", err))
-		}
-	}
-	return len(keys)
-}
-
-func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
-	ruleName = strings.TrimSpace(ruleName)
-	if ruleName == "" {
-		return 0, fmt.Errorf("rule_name 不能为空")
-	}
-
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return 0, fmt.Errorf("channel_affinity_setting 未初始化")
-	}
-
-	var matchedRule *operation_setting.ChannelAffinityRule
-	for i := range setting.Rules {
-		r := &setting.Rules[i]
-		if strings.TrimSpace(r.Name) != ruleName {
-			continue
-		}
-		matchedRule = r
-		break
-	}
-	if matchedRule == nil {
-		return 0, fmt.Errorf("未知规则名称")
-	}
-	if !matchedRule.IncludeRuleName {
-		return 0, fmt.Errorf("该规则未启用 include_rule_name，无法按规则清空缓存")
-	}
-
-	cache := getChannelAffinityCache()
-	deleted, err := cache.DeleteByPrefix(ruleName)
-	if err != nil {
-		return 0, err
-	}
-	return deleted, nil
-}
 
 func matchAnyRegexCached(patterns []string, s string) bool {
 	if len(patterns) == 0 || s == "" {
@@ -335,21 +151,6 @@ func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAf
 	}
 }
 
-func buildChannelAffinityCacheKeySuffix(rule operation_setting.ChannelAffinityRule, modelName string, usingGroup string, affinityValue string) string {
-	parts := make([]string, 0, 4)
-	if rule.IncludeRuleName && rule.Name != "" {
-		parts = append(parts, rule.Name)
-	}
-	if rule.IncludeModelName && modelName != "" {
-		parts = append(parts, modelName)
-	}
-	if rule.IncludeUsingGroup && usingGroup != "" {
-		parts = append(parts, usingGroup)
-	}
-	parts = append(parts, affinityValue)
-	return strings.Join(parts, ":")
-}
-
 func setChannelAffinityContext(c *gin.Context, meta channelAffinityMeta) {
 	c.Set(ginKeyChannelAffinityCacheKey, meta.CacheKey)
 	c.Set(ginKeyChannelAffinityTTLSeconds, meta.TTLSeconds)
@@ -409,30 +210,6 @@ func GetChannelAffinityStatsContext(c *gin.Context) (ChannelAffinityStatsContext
 		KeyFingerprint: keyFp,
 		TTLSeconds:     ttlSeconds,
 	}, true
-}
-
-func affinityFingerprint(s string) string {
-	if s == "" {
-		return ""
-	}
-	hex := common.Sha1([]byte(s))
-	if len(hex) >= 8 {
-		return hex[:8]
-	}
-	return hex
-}
-
-func buildChannelAffinityKeyHint(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	if len(s) <= 12 {
-		return s
-	}
-	return s[:4] + "..." + s[len(s)-4:]
 }
 
 func cloneStringAnyMap(src map[string]interface{}) map[string]interface{} {
@@ -495,186 +272,6 @@ func extractParamOperations(value interface{}) ([]interface{}, bool) {
 	}
 }
 
-func appendChannelAffinityTemplateAdminInfo(c *gin.Context, meta channelAffinityMeta) {
-	if c == nil {
-		return
-	}
-	if len(meta.ParamTemplate) == 0 {
-		return
-	}
-
-	templateInfo := map[string]interface{}{
-		"applied":             true,
-		"rule_name":           meta.RuleName,
-		"param_override_keys": len(meta.ParamTemplate),
-	}
-	if anyInfo, ok := c.Get(ginKeyChannelAffinityLogInfo); ok {
-		if info, ok := anyInfo.(map[string]interface{}); ok {
-			info["override_template"] = templateInfo
-			c.Set(ginKeyChannelAffinityLogInfo, info)
-			return
-		}
-	}
-	c.Set(ginKeyChannelAffinityLogInfo, map[string]interface{}{
-		"reason":            meta.RuleName,
-		"rule_name":         meta.RuleName,
-		"using_group":       meta.UsingGroup,
-		"model":             meta.ModelName,
-		"request_path":      meta.RequestPath,
-		"key_source":        meta.KeySourceType,
-		"key_key":           meta.KeySourceKey,
-		"key_path":          meta.KeySourcePath,
-		"key_hint":          meta.KeyHint,
-		"key_fp":            meta.KeyFingerprint,
-		"override_template": templateInfo,
-	})
-}
-
-// ApplyChannelAffinityOverrideTemplate merges per-rule channel override templates onto the selected channel override config.
-func ApplyChannelAffinityOverrideTemplate(c *gin.Context, paramOverride map[string]interface{}) (map[string]interface{}, bool) {
-	if c == nil {
-		return paramOverride, false
-	}
-	meta, ok := getChannelAffinityMeta(c)
-	if !ok {
-		return paramOverride, false
-	}
-	if len(meta.ParamTemplate) == 0 {
-		return paramOverride, false
-	}
-
-	mergedParam := mergeChannelOverride(paramOverride, meta.ParamTemplate)
-	appendChannelAffinityTemplateAdminInfo(c, meta)
-	return mergedParam, true
-}
-
-func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup string) (int, bool) {
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil || !setting.Enabled {
-		return 0, false
-	}
-	path := ""
-	if c != nil && c.Request != nil && c.Request.URL != nil {
-		path = c.Request.URL.Path
-	}
-	userAgent := ""
-	if c != nil && c.Request != nil {
-		userAgent = c.Request.UserAgent()
-	}
-
-	for _, rule := range setting.Rules {
-		if !matchAnyRegexCached(rule.ModelRegex, modelName) {
-			continue
-		}
-		if len(rule.PathRegex) > 0 && !matchAnyRegexCached(rule.PathRegex, path) {
-			continue
-		}
-		if len(rule.UserAgentInclude) > 0 && !matchAnyIncludeFold(rule.UserAgentInclude, userAgent) {
-			continue
-		}
-		var affinityValue string
-		var usedSource operation_setting.ChannelAffinityKeySource
-		for _, src := range rule.KeySources {
-			affinityValue = extractChannelAffinityValue(c, src)
-			if affinityValue != "" {
-				usedSource = src
-				break
-			}
-		}
-		if affinityValue == "" {
-			continue
-		}
-		if rule.ValueRegex != "" && !matchAnyRegexCached([]string{rule.ValueRegex}, affinityValue) {
-			continue
-		}
-
-		ttlSeconds := rule.TTLSeconds
-		if ttlSeconds <= 0 {
-			ttlSeconds = setting.DefaultTTLSeconds
-		}
-		cacheKeySuffix := buildChannelAffinityCacheKeySuffix(rule, modelName, usingGroup, affinityValue)
-		cacheKeyFull := channelAffinityCacheNamespace + ":" + cacheKeySuffix
-		setChannelAffinityContext(c, channelAffinityMeta{
-			CacheKey:       cacheKeyFull,
-			TTLSeconds:     ttlSeconds,
-			RuleName:       rule.Name,
-			SkipRetry:      rule.SkipRetryOnFailure,
-			ParamTemplate:  cloneStringAnyMap(rule.ParamOverrideTemplate),
-			KeySourceType:  strings.TrimSpace(usedSource.Type),
-			KeySourceKey:   strings.TrimSpace(usedSource.Key),
-			KeySourcePath:  strings.TrimSpace(usedSource.Path),
-			KeyHint:        buildChannelAffinityKeyHint(affinityValue),
-			KeyFingerprint: affinityFingerprint(affinityValue),
-			UsingGroup:     usingGroup,
-			ModelName:      modelName,
-			RequestPath:    path,
-		})
-
-		cache := getChannelAffinityCache()
-		channelID, found, err := cache.Get(cacheKeySuffix)
-		if err != nil {
-			common.SysError(fmt.Sprintf("channel affinity cache get failed: key=%s, err=%v", cacheKeyFull, err))
-			return 0, false
-		}
-		if found {
-			return channelID, true
-		}
-		return 0, false
-	}
-	return 0, false
-}
-
-func ShouldSkipRetryAfterChannelAffinityFailure(c *gin.Context) bool {
-	if c == nil {
-		return false
-	}
-	v, ok := c.Get(ginKeyChannelAffinitySkipRetry)
-	if ok {
-		b, ok := v.(bool)
-		if ok {
-			return b
-		}
-	}
-	meta, ok := getChannelAffinityMeta(c)
-	if !ok {
-		return false
-	}
-	return meta.SkipRetry
-}
-
-func ClearCurrentChannelAffinityCache(c *gin.Context) bool {
-	if c == nil {
-		return false
-	}
-	cacheKey, _, ok := getChannelAffinityContext(c)
-	if !ok || cacheKey == "" {
-		return false
-	}
-
-	cache := getChannelAffinityCache()
-	deleted, err := cache.DeleteMany([]string{cacheKey})
-	if err != nil {
-		common.SysError(fmt.Sprintf("channel affinity cache delete current failed: err=%v", err))
-		return false
-	}
-	c.Set(ginKeyChannelAffinitySkipRetry, false)
-	c.Set(ginKeyChannelAffinitySelectedID, 0)
-	for _, ok := range deleted {
-		if ok {
-			return true
-		}
-	}
-	return false
-}
-
-func ShouldKeepChannelAffinityOnChannelDisabled() bool {
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return false
-	}
-	return setting.KeepOnChannelDisabled
-}
-
 func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int) {
 	if c == nil || channelID <= 0 {
 		return
@@ -683,7 +280,6 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 	if !ok {
 		return
 	}
-	c.Set(ginKeyChannelAffinitySkipRetry, meta.SkipRetry)
 	c.Set(ginKeyChannelAffinitySelectedID, channelID)
 	info := map[string]interface{}{
 		"reason":         meta.RuleName,
@@ -715,30 +311,6 @@ func AppendChannelAffinityAdminInfo(c *gin.Context, adminInfo map[string]interfa
 		return
 	}
 	adminInfo["channel_affinity"] = anyInfo
-}
-
-func RecordChannelAffinity(c *gin.Context, channelID int) {
-	if channelID <= 0 {
-		return
-	}
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil || !setting.Enabled {
-		return
-	}
-	cacheKey, ttlSeconds, ok := getChannelAffinityContext(c)
-	if !ok {
-		return
-	}
-	if ttlSeconds <= 0 {
-		ttlSeconds = setting.DefaultTTLSeconds
-	}
-	if ttlSeconds <= 0 {
-		ttlSeconds = 3600
-	}
-	cache := getChannelAffinityCache()
-	if err := cache.SetWithTTL(cacheKey, channelID, time.Duration(ttlSeconds)*time.Second); err != nil {
-		common.SysError(fmt.Sprintf("channel affinity cache set failed: key=%s, err=%v", cacheKey, err))
-	}
 }
 
 type ChannelAffinityUsageCacheStats struct {
@@ -967,17 +539,8 @@ func usageTotalTokens(usage *dto.Usage) int {
 
 func getChannelAffinityUsageCacheStatsCache() *cachex.HybridCache[ChannelAffinityUsageCacheCounters] {
 	channelAffinityUsageCacheStatsOnce.Do(func() {
-		setting := operation_setting.GetChannelAffinitySetting()
-		capacity := 100_000
-		defaultTTLSeconds := 3600
-		if setting != nil {
-			if setting.MaxEntries > 0 {
-				capacity = setting.MaxEntries
-			}
-			if setting.DefaultTTLSeconds > 0 {
-				defaultTTLSeconds = setting.DefaultTTLSeconds
-			}
-		}
+		const capacity = 100_000
+		const defaultTTL = time.Hour
 
 		channelAffinityUsageCacheStatsCache = cachex.NewHybridCache[ChannelAffinityUsageCacheCounters](cachex.HybridCacheConfig[ChannelAffinityUsageCacheCounters]{
 			Namespace: cachex.Namespace(channelAffinityUsageCacheStatsNamespace),
@@ -988,7 +551,7 @@ func getChannelAffinityUsageCacheStatsCache() *cachex.HybridCache[ChannelAffinit
 			RedisCodec: cachex.JSONCodec[ChannelAffinityUsageCacheCounters]{},
 			Memory: func() *hot.HotCache[string, ChannelAffinityUsageCacheCounters] {
 				return hot.NewHotCache[string, ChannelAffinityUsageCacheCounters](hot.LRU, capacity).
-					WithTTL(time.Duration(defaultTTLSeconds) * time.Second).
+					WithTTL(defaultTTL).
 					WithJanitor().
 					Build()
 			},

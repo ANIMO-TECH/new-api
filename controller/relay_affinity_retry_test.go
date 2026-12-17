@@ -40,15 +40,6 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 		common.MemoryCacheEnabled, common.RetryTimes = originalMemoryCache, originalRetryTimes
 		constant.StreamingTimeout = originalStreamingTimeout
 	})
-	affinity := operation_setting.GetChannelAffinitySetting()
-	originalAffinity := *affinity
-	affinity.Enabled = true
-	affinity.Rules = []operation_setting.ChannelAffinityRule{{
-		Name:       "retry-test",
-		ModelRegex: []string{"^" + modelName + "$"},
-		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "gjson", Path: "prompt_cache_key"}},
-	}}
-	t.Cleanup(func() { *affinity = originalAffinity })
 	service.InitHttpClient()
 
 	for _, tc := range []struct {
@@ -125,7 +116,10 @@ func TestRelayRetriesAffinityChannelBeforeUsingFallbackBudget(t *testing.T) {
 					AutoBan: common.GetPointer(0),
 				}
 				if i == 0 {
-					settings := dto.ChannelSettings{AffinityRetryCount: tc.retryCount}
+					settings := dto.ChannelSettings{
+						AffinityRetryCount: tc.retryCount,
+						ChannelAffinity:    &dto.ChannelAffinityPolicy{Enabled: true, KeySource: "gjson", KeyName: "prompt_cache_key", TTLSeconds: 3600},
+					}
 					if tc.autoBan {
 						channel.AutoBan = common.GetPointer(1)
 						settings.HealthPolicy = &dto.ChannelHealthPolicy{
@@ -202,26 +196,18 @@ func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
 	common.MemoryCacheEnabled = false
 	t.Cleanup(func() { common.MemoryCacheEnabled = originalMemoryCache })
 
-	affinity := operation_setting.GetChannelAffinitySetting()
-	originalAffinity := *affinity
-	affinity.Enabled = true
-	affinity.Rules = []operation_setting.ChannelAffinityRule{{
-		Name:       t.Name(),
-		ModelRegex: []string{"^test-affinity-opt-out"},
-		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Affinity-Test"}},
-	}}
-	t.Cleanup(func() { *affinity = originalAffinity })
-
 	preferred := model.Channel{
 		Id: 510, Name: "preferred", Key: "test-preferred", Models: modelName, Group: "default",
 		Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(2)),
 	}
+	preferred.SetSetting(dto.ChannelSettings{ChannelAffinity: &dto.ChannelAffinityPolicy{
+		Enabled: true, KeySource: "request_header", KeyName: "X-Affinity-Test", TTLSeconds: 60,
+	}})
 	require.NoError(t, preferred.Insert())
 	optedOut := model.Channel{
 		Id: 511, Name: "opted-out", Key: "test-opted-out", Models: modelName + "," + optedOutOnly, Group: "default",
 		Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(1)),
 	}
-	optedOut.SetSetting(dto.ChannelSettings{DisableChannelAffinity: true})
 	require.NoError(t, optedOut.Insert())
 
 	router := gin.New()
@@ -245,11 +231,11 @@ func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
 	}
 	key := fmt.Sprint(time.Now().UnixNano())
 	ctx := cacheContext(modelName, key)
-	service.GetPreferredChannelByAffinity(ctx, modelName, "default")
-	service.RecordChannelAffinity(ctx, optedOut.Id)
-	cached, found := service.GetPreferredChannelByAffinity(cacheContext(modelName, key), modelName, "default")
-	require.True(t, found)
-	require.Equal(t, optedOut.Id, cached)
+	service.PrepareConfiguredAffinity(ctx, &preferred, modelName, "default")
+	service.RecordConfiguredAffinity(ctx, preferred.Id)
+	cached, _ := service.GetConfiguredAffinityChannel(cacheContext(modelName, key), modelName, []string{"default"})
+	require.NotNil(t, cached)
+	require.Equal(t, preferred.Id, cached.Id)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, makeRequest(modelName, key))
@@ -260,6 +246,6 @@ func TestDistributeSkipsAffinityForOptedOutChannel(t *testing.T) {
 	router.ServeHTTP(rec, makeRequest(optedOutOnly, key+"-only"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, fmt.Sprint(optedOut.Id), rec.Body.String())
-	_, found = service.GetPreferredChannelByAffinity(cacheContext(optedOutOnly, key+"-only"), optedOutOnly, "default")
-	require.False(t, found)
+	cached, _ = service.GetConfiguredAffinityChannel(cacheContext(optedOutOnly, key+"-only"), optedOutOnly, []string{"default"})
+	require.Nil(t, cached)
 }

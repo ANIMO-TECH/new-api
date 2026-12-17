@@ -2094,7 +2094,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "footer.newapi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "对于私有部署，格式为：https://fastgpt.run/api/openapi",
     "For security, existing access tokens cannot be displayed. Regenerate only when you need a new token.": "出于安全考虑，现有访问令牌无法再次显示。仅在需要新令牌时重新生成。",
@@ -5370,6 +5370,18 @@
     "Send compatible requests to the upstream Responses endpoint. Channel tests use this setting too.": "将符合条件的请求发到上游的 Responses 接口。渠道测试也使用此设置。",
     "Models using Responses compatibility": "启用 Responses 兼容的模型",
     "Select models": "选择模型",
-    "Select at least one available model": "请至少选择一个可用模型"
+    "Select at least one available model": "请至少选择一个可用模型",
+    "Enable affinity for this channel": "开启本渠道亲和",
+    "Prefer this channel on later requests from the same session.": "同一会话的后续请求优先使用该渠道。",
+    "Session identifier source": "会话标识来源",
+    "JSON body field": "请求正文 JSON 字段",
+    "JSON field path": "JSON 字段路径",
+    "Request header name": "请求头名称",
+    "Affinity duration (seconds)": "亲和有效期（秒）",
+    "Enter a session identifier field.": "请输入会话标识字段。",
+    "Enter a positive duration in seconds.": "请输入大于 0 的整数秒数。",
+    "Conditional request overrides": "按条件覆盖请求",
+    "Apply request overrides when the model, path, and request fields match.": "模型、请求路径和请求字段匹配时应用覆盖规则。",
+    "Enter a JSON array of valid request override rules.": "请输入由有效请求覆盖规则组成的 JSON 数组。"
   }
 }

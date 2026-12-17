@@ -26,11 +26,13 @@ type ChannelSettings struct {
 	HTTPProtocol string `json:"http_protocol,omitempty"`
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
-	HTTP2ConnectionShards  int                     `json:"http2_connection_shards,omitempty"`
-	ChatToResponses        *ChannelChatToResponses `json:"chat_completions_to_responses,omitempty"`
-	AffinityRetryCount     *int                    `json:"affinity_retry_count,omitempty"`
-	DisableChannelAffinity bool                    `json:"disable_channel_affinity,omitempty"`
-	HealthPolicy           *ChannelHealthPolicy    `json:"health_policy,omitempty"`
+	HTTP2ConnectionShards  int                          `json:"http2_connection_shards,omitempty"`
+	ChatToResponses        *ChannelChatToResponses      `json:"chat_completions_to_responses,omitempty"`
+	AffinityRetryCount     *int                         `json:"affinity_retry_count,omitempty"`
+	DisableChannelAffinity bool                         `json:"disable_channel_affinity,omitempty"`
+	RequestOverrideRules   []ChannelRequestOverrideRule `json:"request_override_rules,omitempty"`
+	ChannelAffinity        *ChannelAffinityPolicy       `json:"channel_affinity,omitempty"`
+	HealthPolicy           *ChannelHealthPolicy         `json:"health_policy,omitempty"`
 }
 
 const (
@@ -43,6 +45,44 @@ func (s ChannelSettings) AffinityRetries() int {
 		return DefaultChannelAffinityRetries
 	}
 	return min(max(*s.AffinityRetryCount, 0), MaxChannelAffinityRetries)
+}
+
+type ChannelRequestOverrideKeySource struct {
+	Type string `json:"type"`
+	Key  string `json:"key,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+type ChannelRequestOverrideRule struct {
+	ModelRegex       []string                          `json:"model_regex"`
+	PathRegex        []string                          `json:"path_regex,omitempty"`
+	UserAgentInclude []string                          `json:"user_agent_include,omitempty"`
+	KeySources       []ChannelRequestOverrideKeySource `json:"key_sources"`
+	ValueRegex       string                            `json:"value_regex,omitempty"`
+	Parameters       map[string]interface{}            `json:"parameters,omitempty"`
+}
+
+type ChannelAffinityPolicy struct {
+	Enabled    bool   `json:"enabled"`
+	KeySource  string `json:"key_source"`
+	KeyName    string `json:"key_name"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
+
+func (p *ChannelAffinityPolicy) Validate() error {
+	if p == nil || !p.Enabled {
+		return nil
+	}
+	if p.KeySource != "request_header" && p.KeySource != "gjson" {
+		return fmt.Errorf("unsupported channel affinity key source")
+	}
+	if p.KeyName == "" || p.KeyName != strings.TrimSpace(p.KeyName) {
+		return fmt.Errorf("channel affinity requires a session identifier field")
+	}
+	if p.TTLSeconds <= 0 || int64(p.TTLSeconds) > math.MaxInt64/1_000_000_000 {
+		return fmt.Errorf("invalid channel affinity duration")
+	}
+	return nil
 }
 
 type ChannelChatToResponses struct {

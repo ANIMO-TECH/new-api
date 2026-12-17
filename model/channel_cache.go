@@ -25,6 +25,7 @@ var channelSyncLock sync.RWMutex
 
 func InitChannelCache() {
 	if !common.MemoryCacheEnabled {
+		refreshChannelAffinityRoutes()
 		InvalidatePricingCache()
 		return
 	}

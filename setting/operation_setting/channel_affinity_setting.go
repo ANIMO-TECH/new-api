@@ -1,7 +1,5 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
-
 type ChannelAffinityKeySource struct {
 	Type string `json:"type"` // context_int, context_string, request_header, gjson
 	Key  string `json:"key,omitempty"`
@@ -147,10 +145,8 @@ var channelAffinitySetting = ChannelAffinitySetting{
 	},
 }
 
-func init() {
-	config.GlobalConfig.Register("channel_affinity_setting", &channelAffinitySetting)
-}
-
-func GetChannelAffinitySetting() *ChannelAffinitySetting {
-	return &channelAffinitySetting
+// LegacyChannelAffinityDefaults is used only to restore request overrides
+// when an older database has no explicit affinity options.
+func LegacyChannelAffinityDefaults() ChannelAffinitySetting {
+	return channelAffinitySetting
 }

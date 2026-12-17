@@ -26,6 +26,7 @@ import {
 } from '../constants'
 import type {
   Channel,
+  ChannelAffinityPolicy,
   ChannelHealthPolicy,
   ChannelRecoverySchedule,
   ChannelSettings,
@@ -49,6 +50,49 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
   'socks5:',
   'socks5h:',
 ])
+
+export const DEFAULT_CHANNEL_AFFINITY_POLICY = {
+  enabled: false,
+  key_source: 'request_header',
+  key_name: '',
+  ttl_seconds: 3600,
+} satisfies ChannelAffinityPolicy
+
+const channelAffinityPolicySchema = z
+  .object({
+    enabled: z.boolean(),
+    key_source: z.enum(['request_header', 'gjson']),
+    key_name: z.string().trim(),
+    ttl_seconds: z.number(),
+  })
+  .refine((policy) => !policy.enabled || policy.key_name.length > 0, {
+    path: ['key_name'],
+    message: 'Enter a session identifier field.',
+  })
+  .refine(
+    (policy) =>
+      !policy.enabled ||
+      (Number.isSafeInteger(policy.ttl_seconds) && policy.ttl_seconds > 0),
+    {
+      path: ['ttl_seconds'],
+      message: 'Enter a positive duration in seconds.',
+    }
+  )
+
+const requestOverrideRulesSchema = z.array(
+  z.object({
+    model_regex: z.array(z.string()).nullable(),
+    path_regex: z.array(z.string()).optional(),
+    user_agent_include: z.array(z.string()).optional(),
+    key_sources: z.array(z.object({
+      type: z.enum(['request_header', 'gjson', 'context_int', 'context_string']),
+      key: z.string().optional(),
+      path: z.string().optional(),
+    })),
+    value_regex: z.string().optional(),
+    parameters: z.record(z.string(), z.unknown()).optional(),
+  })
+)
 
 const DEFAULT_IGNORED_HEALTH_STATUS_CODES = [400, 422]
 const INVALID_IGNORED_HEALTH_STATUS_CODES =
@@ -415,14 +459,18 @@ export const channelFormSchema = z
       .optional(),
     http_protocol: z.enum(['auto', 'http1']).optional(),
     http2_connection_shards: z.number().int().optional(),
-    affinity_retry_count: z
-      .number()
-      .int()
-      .min(0)
-      .max(MAX_CHANNEL_AFFINITY_RETRIES)
-      .optional(),
+    affinity_retry_count: z.number().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     disable_channel_affinity: z.boolean().optional(),
+    channel_affinity: channelAffinityPolicySchema.optional(),
+    request_override_rules_json: z.string().refine((value) => {
+      if (!value.trim()) return true
+      try {
+        return requestOverrideRulesSchema.safeParse(JSON.parse(value)).success
+      } catch {
+        return false
+      }
+    }, 'Enter a JSON array of valid request override rules.').optional(),
     health_policy: channelHealthPolicySchema.optional(),
     chat_to_responses_mode: z.enum(['off', 'all', 'selected']).optional(),
     chat_to_responses_models: z.array(z.string()).optional(),
@@ -448,6 +496,20 @@ export const channelFormSchema = z
     upstream_model_update_ignored_models: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    const retryCount = data.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES
+    if (
+      data.channel_affinity?.enabled &&
+      (!Number.isSafeInteger(retryCount) ||
+        retryCount < 0 ||
+        retryCount > MAX_CHANNEL_AFFINITY_RETRIES)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['affinity_retry_count'],
+        message: 'Enter a retry count from 0 to 10.',
+      })
+    }
+
     if (
       [3, 8, 36, 45, CHANNEL_TYPE_NEW_API].includes(data.type) &&
       !data.base_url?.trim()
@@ -617,6 +679,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   http2_connection_shards: 1,
   affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
   disable_channel_affinity: false,
+  channel_affinity: DEFAULT_CHANNEL_AFFINITY_POLICY,
   pass_through_body_enabled: false,
   chat_to_responses_mode: 'off',
   chat_to_responses_models: [],
@@ -663,6 +726,8 @@ export function transformChannelToFormDefaults(
     http2_connection_shards: 1,
     affinity_retry_count: DEFAULT_CHANNEL_AFFINITY_RETRIES,
     disable_channel_affinity: false,
+    channel_affinity: DEFAULT_CHANNEL_AFFINITY_POLICY as ChannelAffinityPolicy,
+    request_override_rules_json: '',
     health_policy: undefined as ChannelFormValues['health_policy'],
     pass_through_body_enabled: false,
     chat_to_responses_mode: 'off' as NonNullable<
@@ -692,6 +757,10 @@ export function transformChannelToFormDefaults(
         affinity_retry_count:
           parsed.affinity_retry_count ?? DEFAULT_CHANNEL_AFFINITY_RETRIES,
         disable_channel_affinity: parsed.disable_channel_affinity ?? false,
+        channel_affinity: parsed.channel_affinity ?? DEFAULT_CHANNEL_AFFINITY_POLICY,
+        request_override_rules_json: parsed.request_override_rules?.length
+          ? JSON.stringify(parsed.request_override_rules, null, 2)
+          : '',
         health_policy: parsed.health_policy
           ? {
               slow_after_seconds: parsed.health_policy.slow_after_seconds,
@@ -843,14 +912,36 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   if (formData.billing_ratio != null && formData.billing_ratio !== 1) {
     settingObj.billing_ratio = formData.billing_ratio
   }
-  if (
-    formData.affinity_retry_count != null &&
-    formData.affinity_retry_count !== DEFAULT_CHANNEL_AFFINITY_RETRIES
-  ) {
-    settingObj.affinity_retry_count = formData.affinity_retry_count
-  }
   if (formData.disable_channel_affinity) {
     settingObj.disable_channel_affinity = true
+  }
+  let originalSettings: ChannelSettings = {}
+  try {
+    originalSettings = JSON.parse(formData.setting || '{}') || {}
+  } catch {
+    // A malformed previous value has no settings to carry forward.
+  }
+  const retryCount =
+    formData.channel_affinity?.enabled || !formData.channel_affinity
+      ? formData.affinity_retry_count
+      : originalSettings.affinity_retry_count
+  if (retryCount != null && retryCount !== DEFAULT_CHANNEL_AFFINITY_RETRIES) {
+    settingObj.affinity_retry_count = retryCount
+  }
+  const requestOverrideRules =
+    formData.request_override_rules_json === undefined
+      ? originalSettings.request_override_rules
+      : JSON.parse(formData.request_override_rules_json.trim() || '[]')
+  if (requestOverrideRules?.length) {
+    settingObj.request_override_rules = requestOverrideRules
+  }
+  if (formData.channel_affinity?.enabled) {
+    settingObj.channel_affinity = formData.channel_affinity
+  } else if (originalSettings.channel_affinity || formData.channel_affinity) {
+    settingObj.channel_affinity = {
+      ...(originalSettings.channel_affinity || DEFAULT_CHANNEL_AFFINITY_POLICY),
+      enabled: false,
+    }
   }
   if (formData.health_policy) {
     const { ignored_status_code_input: ignoredStatusInput, ...policy } =

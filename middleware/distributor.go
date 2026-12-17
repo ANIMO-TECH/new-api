@@ -102,35 +102,14 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
-					affinityUsable := false
-					preferred, err := model.CacheGetChannel(preferredChannelID)
-					if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&
-						channelSupportsRequestPath(preferred, c.Request.URL.Path, modelRequest.Model) &&
-						!preferred.GetSetting().DisableChannelAffinity {
-						if usingGroup == "auto" {
-							userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-							autoGroups := service.GetRequestAutoGroups(c, userGroup)
-							for _, g := range autoGroups {
-								if model.IsChannelEnabledForGroupModel(g, modelRequest.Model, preferred.Id) {
-									selectGroup = g
-									common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
-									channel = preferred
-									affinityUsable = true
-									service.MarkChannelAffinityUsed(c, g, preferred.Id)
-									break
-								}
-							}
-						} else if model.IsChannelEnabledForGroupModel(usingGroup, modelRequest.Model, preferred.Id) {
-							channel = preferred
-							selectGroup = usingGroup
-							affinityUsable = true
-							service.MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
-						}
-					}
-					if !affinityUsable && !service.ShouldKeepChannelAffinityOnChannelDisabled() {
-						service.ClearCurrentChannelAffinityCache(c)
-					}
+				affinityGroups := []string{usingGroup}
+				if usingGroup == "auto" {
+					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+					affinityGroups = service.GetRequestAutoGroups(c, userGroup)
+				}
+				channel, selectGroup = service.GetConfiguredAffinityChannel(c, modelRequest.Model, affinityGroups)
+				if channel != nil && usingGroup == "auto" {
+					common.SetContextKey(c, constant.ContextKeyAutoGroup, selectGroup)
 				}
 
 				if channel == nil {
@@ -160,14 +139,15 @@ func Distribute() func(c *gin.Context) {
 						return
 					}
 				}
+				service.PrepareConfiguredAffinity(c, channel, modelRequest.Model, selectGroup)
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest &&
-			!channel.GetSetting().DisableChannelAffinity {
-			service.RecordChannelAffinity(c, channel.Id)
+			common.GetContextKeyInt(c, constant.ContextKeyChannelId) == channel.Id {
+			service.RecordConfiguredAffinity(c, channel.Id)
 		}
 	}
 }
@@ -449,13 +429,11 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelName, channel.Name)
 	common.SetContextKey(c, constant.ContextKeyChannelType, channel.Type)
 	common.SetContextKey(c, constant.ContextKeyChannelCreateTime, channel.CreatedTime)
-	common.SetContextKey(c, constant.ContextKeyChannelSetting, channel.GetSetting())
+	settings := channel.GetSetting()
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, settings)
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, channel.GetOtherSettings())
-	paramOverride := channel.GetParamOverride()
+	paramOverride := service.ApplyChannelRequestOverrideRules(c, modelName, settings.RequestOverrideRules, channel.GetParamOverride())
 	headerOverride := channel.GetHeaderOverride()
-	if mergedParam, applied := service.ApplyChannelAffinityOverrideTemplate(c, paramOverride); applied {
-		paramOverride = mergedParam
-	}
 	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, paramOverride)
 	common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, headerOverride)
 	if nil != channel.OpenAIOrganization && *channel.OpenAIOrganization != "" {
