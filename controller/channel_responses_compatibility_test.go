@@ -16,6 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type channelProbeTransport http.HandlerFunc
+
+func (serve channelProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	w := httptest.NewRecorder()
+	serve(w, r)
+	return w.Result(), nil
+}
+
 func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Log{}))
@@ -28,7 +37,12 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 		Body map[string]any
 	}
 	requests := make(chan requestSnapshot, 3)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := service.GetHttpClient()
+	require.NotNil(t, client)
+	originalTransport := client.Transport
+	t.Cleanup(func() { client.Transport = originalTransport })
+	client.Transport = channelProbeTransport(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "probe.example", r.URL.Host)
 		var body map[string]any
 		if err := common.DecodeJson(r.Body, &body); err != nil {
 			http.Error(w, "unexpected payload", http.StatusBadRequest)
@@ -41,12 +55,11 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 			return
 		}
 		fmt.Fprint(w, `{"id":"chatcmpl_probe","object":"chat.completion","created":1700000000,"model":"vendor-chat","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`)
-	}))
-	defer upstream.Close()
+	})
 
 	ch := model.Channel{
 		Id: 103, Type: constant.ChannelTypeOpenAI, Name: "local-probe", Key: "synthetic-probe-key", Group: "default",
-		BaseURL: common.GetPointer(upstream.URL), Models: "gpt-4o-mini,gpt-4o",
+		BaseURL: common.GetPointer("https://probe.example"), Models: "gpt-4o-mini,gpt-4o",
 		ModelMapping:    common.GetPointer(`{"gpt-4o-mini":"vendor-terra","gpt-4o":"vendor-chat"}`),
 		TestRequestBody: common.GetPointer(`{"messages":[{"role":"user","content":"synthetic channel probe"}],"prompt_cache_key":"probe-session"}`),
 	}
@@ -59,9 +72,13 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 			PathRegex:  []string{"^/v1/chat/completions$"},
 			KeySources: []dto.ChannelRequestOverrideKeySource{{Type: "gjson", Path: "prompt_cache_key"}},
 			ValueRegex: "^probe-session$",
-			Parameters: map[string]interface{}{"temperature": 0.25},
+			Parameters: map[string]interface{}{
+				"temperature": 0.25,
+				"reasoning":   map[string]any{"enabled": true, "effort": "xhigh"},
+			},
 		}},
 	})
+	var outboundEffort string
 	for _, tc := range []struct {
 		model, endpoint, vendor string
 	}{
@@ -80,16 +97,24 @@ func TestChannelProbeUsesSelectedModelsAndForwardsChatBodyAsResponses(t *testing
 			if tc.endpoint == "/v1/responses" {
 				assert.NotContains(t, req.Body, "messages")
 				assert.Contains(t, req.Body, "input")
+				reasoning, ok := req.Body["reasoning"].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, map[string]any{"effort": "xhigh"}, reasoning)
+				outboundEffort, ok = reasoning["effort"].(string)
+				require.True(t, ok)
 			} else {
 				assert.Contains(t, req.Body, "messages")
 			}
 		default:
-			t.Fatal("probe did not call the pinned channel")
+			require.FailNow(t, "probe did not call the pinned channel")
 		}
 	}
 	var logs []model.Log
 	require.NoError(t, db.Where("channel_id = ?", ch.Id).Order("id").Find(&logs).Error)
 	require.Len(t, logs, 2)
 	assert.Equal(t, "gpt-4o-mini", logs[0].ModelName)
+	var other map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
+	assert.Equal(t, outboundEffort, other["reasoning_effort"])
 	assert.Equal(t, "gpt-4o", logs[1].ModelName)
 }

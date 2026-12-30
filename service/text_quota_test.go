@@ -305,9 +305,11 @@ func TestCalculateTextQuotaSummaryNormalizesResponsesBillingUsageDetails(t *test
 		CompletionTokens: 10,
 		TotalTokens:      110,
 		BillingUsage: dto.NewOpenAIResponsesBillingUsage(&dto.Usage{
-			InputTokens:  100,
-			OutputTokens: 10,
-			TotalTokens:  110,
+			InputTokens:            100,
+			OutputTokens:           10,
+			TotalTokens:            110,
+			OutputTokensDetails:    &dto.OutputTokenDetails{ReasoningTokens: 6},
+			CompletionTokenDetails: dto.OutputTokenDetails{TextTokens: 4, ReasoningTokens: 2},
 			InputTokensDetails: &dto.InputTokenDetails{
 				CachedTokens:         40,
 				CachedCreationTokens: 5,
@@ -320,16 +322,21 @@ func TestCalculateTextQuotaSummaryNormalizesResponsesBillingUsageDetails(t *test
 	}
 
 	effectiveUsage := effectiveBillingUsage(usage)
+	require.NotNil(t, effectiveUsage)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, effectiveUsage)
 
-	require.Equal(t, 40, effectiveUsage.PromptTokensDetails.CachedTokens)
-	require.Equal(t, 5, effectiveUsage.PromptTokensDetails.CachedCreationTokens)
-	require.Equal(t, 6, effectiveUsage.PromptTokensDetails.CacheWriteTokens)
-	require.Equal(t, 90, effectiveUsage.PromptTokensDetails.TextTokens)
-	require.Equal(t, 3, effectiveUsage.PromptTokensDetails.AudioTokens)
-	require.Equal(t, 7, effectiveUsage.PromptTokensDetails.ImageTokens)
-	require.Equal(t, 40, summary.CacheTokens)
-	require.Equal(t, 6, summary.CacheCreationTokens)
+	assert.Equal(t, 40, effectiveUsage.PromptTokensDetails.CachedTokens)
+	assert.Equal(t, 5, effectiveUsage.PromptTokensDetails.CachedCreationTokens)
+	assert.Equal(t, 6, effectiveUsage.PromptTokensDetails.CacheWriteTokens)
+	assert.Equal(t, 90, effectiveUsage.PromptTokensDetails.TextTokens)
+	assert.Equal(t, 3, effectiveUsage.PromptTokensDetails.AudioTokens)
+	assert.Equal(t, 7, effectiveUsage.PromptTokensDetails.ImageTokens)
+	assert.Equal(t, dto.OutputTokenDetails{TextTokens: 4, ReasoningTokens: 6}, effectiveUsage.CompletionTokenDetails)
+	assert.Equal(t, 40, summary.CacheTokens)
+	assert.Equal(t, 6, summary.CacheCreationTokens)
+	assert.Equal(t, 10, summary.CompletionTokens)
+	assert.Equal(t, 110, summary.TotalTokens)
+	assert.Equal(t, 77, summary.Quota)
 }
 
 func TestUsageBillingPathForLog(t *testing.T) {

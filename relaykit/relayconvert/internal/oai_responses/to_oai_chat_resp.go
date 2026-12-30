@@ -60,7 +60,7 @@ func ResponsesResponseToChatCompletionsResponse(resp *dto.OpenAIResponsesRespons
 		return nil, nil, errors.New("response is nil")
 	}
 
-	text := ExtractOutputTextFromResponses(resp)
+	text := assistantOutputText(resp)
 	reasoning := ExtractReasoningTextFromResponses(resp)
 
 	usage := UsageFromResponsesUsage(resp.Usage)
@@ -161,30 +161,16 @@ func UsageFromResponsesUsage(src *dto.Usage) *dto.Usage {
 		usage.PromptTokensDetails.ImageTokens = src.InputTokensDetails.ImageTokens
 		usage.PromptTokensDetails.AudioTokens = src.InputTokensDetails.AudioTokens
 	}
-	if src.CompletionTokenDetails.ReasoningTokens != 0 ||
-		src.CompletionTokenDetails.TextTokens != 0 ||
-		src.CompletionTokenDetails.AudioTokens != 0 ||
-		src.CompletionTokenDetails.ImageTokens != 0 {
-		usage.CompletionTokenDetails.ReasoningTokens = src.CompletionTokenDetails.ReasoningTokens
-		usage.CompletionTokenDetails.TextTokens = src.CompletionTokenDetails.TextTokens
-		usage.CompletionTokenDetails.AudioTokens = src.CompletionTokenDetails.AudioTokens
-		usage.CompletionTokenDetails.ImageTokens = src.CompletionTokenDetails.ImageTokens
-	}
+	usage.CompletionTokenDetails = src.EffectiveCompletionTokenDetails()
 	usage.ClaudeCacheCreation5mTokens = src.ClaudeCacheCreation5mTokens
 	usage.ClaudeCacheCreation1hTokens = src.ClaudeCacheCreation1hTokens
 	return usage
 }
 
-func ExtractOutputTextFromResponses(resp *dto.OpenAIResponsesResponse) string {
-	if resp == nil || len(resp.Output) == 0 {
-		return ""
-	}
-
+func assistantOutputText(resp *dto.OpenAIResponsesResponse) string {
 	var sb strings.Builder
-
-	// Prefer assistant message outputs.
 	for _, out := range resp.Output {
-		if out.Type != "message" {
+		if out.Type != responsesOutputTypeMessage {
 			continue
 		}
 		if out.Role != "" && out.Role != "assistant" {
@@ -196,10 +182,23 @@ func ExtractOutputTextFromResponses(resp *dto.OpenAIResponsesResponse) string {
 			}
 		}
 	}
-	if sb.Len() > 0 {
-		return sb.String()
+	return sb.String()
+}
+
+// ExtractOutputTextFromResponses also considers non-message text for token estimation.
+func ExtractOutputTextFromResponses(resp *dto.OpenAIResponsesResponse) string {
+	if resp == nil {
+		return ""
 	}
+	if text := assistantOutputText(resp); text != "" {
+		return text
+	}
+	var sb strings.Builder
 	for _, out := range resp.Output {
+		if out.Type == responsesOutputTypeReasoning {
+			sb.WriteString(reasoningOutputText(out))
+			continue
+		}
 		for _, c := range out.Content {
 			if c.Text != "" {
 				sb.WriteString(c.Text)
@@ -216,14 +215,29 @@ func ExtractReasoningTextFromResponses(resp *dto.OpenAIResponsesResponse) string
 
 	var sb strings.Builder
 	for _, out := range resp.Output {
-		if out.Type != responsesOutputTypeReasoning {
+		if out.Type == responsesOutputTypeReasoning {
+			sb.WriteString(reasoningOutputText(out))
+		}
+	}
+	return sb.String()
+}
+
+func reasoningOutputText(item dto.ResponsesOutput) string {
+	var sb strings.Builder
+	for _, part := range item.Summary {
+		if strings.TrimSpace(part.Text) == "" {
 			continue
 		}
-		for _, c := range out.Content {
-			if c.Text != "" {
-				sb.WriteString(c.Text)
-			}
+		if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") && !strings.HasPrefix(part.Text, "\n") {
+			sb.WriteString("\n\n")
 		}
+		sb.WriteString(part.Text)
+	}
+	if sb.Len() > 0 {
+		return sb.String()
+	}
+	for _, part := range item.Content {
+		sb.WriteString(part.Text)
 	}
 	return sb.String()
 }

@@ -13,6 +13,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestConvertOpenAIResponsesRequestSynchronizesReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name      string
+		mode      int
+		reasoning *dto.Reasoning
+		want      string
+	}{
+		{"nil reasoning", relayconstant.RelayModeResponses, nil, ""},
+		{"summary only", relayconstant.RelayModeResponses, &dto.Reasoning{Summary: "auto"}, ""},
+		{"explicit effort", relayconstant.RelayModeResponses, &dto.Reasoning{Effort: "high"}, "high"},
+		{"compact", relayconstant.RelayModeResponsesCompact, &dto.Reasoning{Effort: "none"}, "none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{RelayMode: tt.mode, ReasoningEffort: "stale"}
+			_, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(nil, info, dto.OpenAIResponsesRequest{
+				Model: "gpt-5-codex", Reasoning: tt.reasoning,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, info.ReasoningEffort)
+		})
+	}
+}
+
 func TestGetRequestURLAlphaSearch(t *testing.T) {
 	adaptor := &Adaptor{}
 	info := &relaycommon.RelayInfo{

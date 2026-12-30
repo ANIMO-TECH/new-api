@@ -19,6 +19,51 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOaiResponsesReasoningTokenSettlement(t *testing.T) {
+	const valid = `{"input_tokens":5,"output_tokens":8,"output_tokens_details":{"reasoning_tokens":6},"total_tokens":13}`
+	const invalid = `{"input_tokens":5,"output_tokens":0,"output_tokens_details":{"reasoning_tokens":6},"total_tokens":5}`
+	for _, tt := range []struct {
+		name   string
+		stream bool
+		usage  string
+		reject bool
+	}{
+		{"JSON", false, valid, false},
+		{"SSE", true, valid, false},
+		{"JSON requires positive output", false, invalid, true},
+		{"SSE requires positive output", true, invalid, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"id":"resp_1","status":"completed","output":[],"usage":` + tt.usage + `}`
+			handler := OaiResponsesHandler
+			if tt.stream {
+				body = `data: {"type":"response.completed","response":` + body + "}\n\ndata: [DONE]\n\n"
+				handler = OaiResponsesStreamHandler
+			}
+			c, recorder, resp, info := newResponsesChatTestContext(t, body, tt.stream)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info.RelayFormat = types.RelayFormatOpenAIResponses
+			if !tt.stream {
+				resp.Header.Set("Content-Type", "application/json")
+			}
+			usage, apiErr := handler(c, info, resp)
+			if tt.reject {
+				require.NotNil(t, apiErr)
+				assert.Nil(t, usage)
+				assert.Equal(t, types.ErrorCodeChannelInvalidResponse, apiErr.GetErrorCode())
+				assert.NotContains(t, recorder.Body.String(), "resp_1")
+				return
+			}
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, 6, usage.CompletionTokenDetails.ReasoningTokens)
+			assert.Equal(t, 8, usage.CompletionTokens)
+			assert.Equal(t, 13, usage.TotalTokens)
+			assert.Contains(t, recorder.Body.String(), `"output_tokens_details":{"reasoning_tokens":6}`)
+		})
+	}
+}
+
 func TestOaiResponsesHandlerCountsOutputCallsNotDeclarations(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	operation_setting.SetToolPriceForTest("priced_fn", 5.0)

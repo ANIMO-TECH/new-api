@@ -44,6 +44,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if responsesResponse.Usage != nil {
 		usage.PromptTokens = responsesResponse.Usage.InputTokens
 		usage.CompletionTokens = responsesResponse.Usage.OutputTokens
+		usage.CompletionTokenDetails = responsesResponse.Usage.EffectiveCompletionTokenDetails()
 		usage.TotalTokens = responsesResponse.Usage.TotalTokens
 		if responsesResponse.Usage.InputTokensDetails != nil {
 			usage.PromptTokensDetails.CachedTokens = responsesResponse.Usage.InputTokensDetails.CachedTokens
@@ -108,6 +109,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			settlementUsage := streamResponse.Response.Usage
 			usage.PromptTokens = settlementUsage.InputTokens
 			usage.CompletionTokens = settlementUsage.OutputTokens
+			usage.CompletionTokenDetails = settlementUsage.EffectiveCompletionTokenDetails()
 			usage.TotalTokens = settlementUsage.TotalTokens
 			if settlementUsage.InputTokensDetails != nil {
 				usage.PromptTokensDetails.CachedTokens = settlementUsage.InputTokensDetails.CachedTokens

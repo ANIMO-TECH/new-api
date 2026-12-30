@@ -107,6 +107,20 @@ func TestGenRelayInfoCapturesRequestReasoningEffort(t *testing.T) {
 			expected:    "xhigh",
 		},
 		{
+			name:        "disabled chat reasoning clears both efforts",
+			path:        "/v1/chat/completions",
+			relayFormat: types.RelayFormatOpenAI,
+			request:     &dto.GeneralOpenAIRequest{ReasoningEffort: "high", Reasoning: json.RawMessage(`{"enabled":false,"effort":"low"}`)},
+			expected:    "",
+		},
+		{
+			name:        "chat top-level effort takes precedence",
+			path:        "/v1/chat/completions",
+			relayFormat: types.RelayFormatOpenAI,
+			request:     &dto.GeneralOpenAIRequest{ReasoningEffort: " high ", Reasoning: json.RawMessage(`{"effort":"low"}`)},
+			expected:    "high",
+		},
+		{
 			name:        "OpenAI Responses effort",
 			path:        "/v1/responses",
 			relayFormat: types.RelayFormatOpenAIResponses,

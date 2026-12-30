@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
@@ -226,10 +227,17 @@ func syncReasoningEffortAfterParamOverride(info *RelayInfo, before, after []byte
 func extractReasoningEffortFromJSON(format types.RelayFormat, data []byte) (string, bool) {
 	var paths []string
 	switch format {
-	case types.RelayFormatOpenAI:
-		paths = []string{"reasoning_effort", "reasoning.effort"}
-	case types.RelayFormatOpenAIResponses:
-		paths = []string{"reasoning.effort"}
+	case types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses:
+		var topLevel gjson.Result
+		if format == types.RelayFormatOpenAI {
+			topLevel = gjson.GetBytes(data, "reasoning_effort")
+		}
+		var rawEffort string
+		if topLevel.Type == gjson.String {
+			rawEffort = topLevel.String()
+		}
+		effort, _, effortSet := reasoning.ResolveChat(rawEffort, []byte(gjson.GetBytes(data, "reasoning").Raw))
+		return effort, topLevel.Exists() || effortSet
 	case types.RelayFormatClaude:
 		paths = []string{"output_config.effort"}
 	case types.RelayFormatGemini:

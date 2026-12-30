@@ -614,9 +614,11 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 		}
 		request.Model = originModel
 	}
-	if info != nil && request.Reasoning != nil && request.Reasoning.Effort != "" {
-		info.SetReasoningEffort(request.Reasoning.Effort)
+	rawEffort := ""
+	if request.Reasoning != nil {
+		rawEffort = request.Reasoning.Effort
 	}
+	info.SetReasoningEffort(rawEffort)
 	return request, nil
 }
 

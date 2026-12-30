@@ -14,6 +14,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
@@ -448,13 +449,7 @@ func reasoningEffortFromRequest(request dto.Request) string {
 		if req == nil {
 			return ""
 		}
-		effort = req.ReasoningEffort
-		if strings.TrimSpace(effort) == "" && len(req.Reasoning) > 0 {
-			value := gjson.GetBytes(req.Reasoning, "effort")
-			if value.Type == gjson.String {
-				effort = value.String()
-			}
-		}
+		effort, _, _ = reasoning.ResolveChat(req.ReasoningEffort, req.Reasoning)
 	case *dto.OpenAIResponsesRequest:
 		if req != nil && req.Reasoning != nil {
 			effort = req.Reasoning.Effort

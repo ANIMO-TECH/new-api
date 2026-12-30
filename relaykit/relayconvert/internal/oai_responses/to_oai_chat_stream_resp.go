@@ -166,6 +166,7 @@ func (s *ResponsesToChatStreamState) terminalOutputChunks(response *dto.OpenAIRe
 	}
 
 	var chunks []dto.ChatCompletionsStreamResponse
+	hadSentReasoning := s.hasSentReasoning
 	for i := range response.Output {
 		out := &response.Output[i]
 		switch {
@@ -177,14 +178,8 @@ func (s *ResponsesToChatStreamState) terminalOutputChunks(response *dto.OpenAIRe
 				}
 			}
 			chunks = append(chunks, s.textDelta(text.String())...)
-		case out.Type == responsesOutputTypeReasoning && !s.hasSentReasoning:
-			var reasoning strings.Builder
-			for _, c := range out.Content {
-				if c.Text != "" {
-					reasoning.WriteString(c.Text)
-				}
-			}
-			chunks = append(chunks, s.reasoningDelta(reasoning.String())...)
+		case out.Type == responsesOutputTypeReasoning && !hadSentReasoning:
+			chunks = append(chunks, s.reasoningDelta(reasoningOutputText(*out))...)
 		case isResponsesToolOutputType(out.Type):
 			chunks = append(chunks, s.toolItem(&dto.ResponsesStreamResponse{Item: out})...)
 		}
@@ -610,10 +605,36 @@ func (a *ResponsesBufferedAccumulator) ProcessEvent(event *dto.ResponsesStreamRe
 }
 
 func (a *ResponsesBufferedAccumulator) SupplementResponseOutput(resp *dto.OpenAIResponsesResponse) {
-	if a == nil || resp == nil || len(resp.Output) > 0 {
+	if a == nil || resp == nil {
 		return
 	}
-	resp.Output = a.BuildOutput()
+	if len(resp.Output) == 0 {
+		resp.Output = a.BuildOutput()
+		return
+	}
+	if a.reasoning.Len() == 0 {
+		return
+	}
+	var placeholder *dto.ResponsesOutput
+	for i := range resp.Output {
+		item := &resp.Output[i]
+		if item.Type != responsesOutputTypeReasoning {
+			continue
+		}
+		if strings.TrimSpace(reasoningOutputText(*item)) != "" {
+			return
+		}
+		placeholder = item
+	}
+	if placeholder != nil {
+		placeholder.Summary = a.reasoningSummary()
+		return
+	}
+	resp.Output = append(resp.Output, dto.ResponsesOutput{Type: responsesOutputTypeReasoning, Summary: a.reasoningSummary()})
+}
+
+func (a *ResponsesBufferedAccumulator) reasoningSummary() []dto.ResponsesReasoningSummaryPart {
+	return []dto.ResponsesReasoningSummaryPart{{Type: "summary_text", Text: a.reasoning.String()}}
 }
 
 func (a *ResponsesBufferedAccumulator) BuildOutput() []dto.ResponsesOutput {
@@ -623,10 +644,8 @@ func (a *ResponsesBufferedAccumulator) BuildOutput() []dto.ResponsesOutput {
 	out := make([]dto.ResponsesOutput, 0, 2+len(a.tools))
 	if a.reasoning.Len() > 0 {
 		out = append(out, dto.ResponsesOutput{
-			Type: responsesOutputTypeReasoning,
-			Content: []dto.ResponsesOutputContent{
-				{Type: "summary_text", Text: a.reasoning.String()},
-			},
+			Type:    responsesOutputTypeReasoning,
+			Summary: a.reasoningSummary(),
 		})
 	}
 	if a.text.Len() > 0 {

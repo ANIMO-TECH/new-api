@@ -105,6 +105,50 @@ func TestChatCompletionsRequestToResponsesRequestDoesNotAddReasoningSummary(t *t
 	assert.False(t, gjson.GetBytes(encoded, "reasoning.summary").Exists())
 }
 
+func TestChatCompletionsRequestToResponsesRequestReasoning(t *testing.T) {
+	tests := []struct {
+		name, effort, nested, want string
+	}{
+		{"absent", "", "", ""},
+		{"no effort or summary", " ", `{"enabled":true,"max_tokens":256,"summary":" "}`, ""},
+		{"nested effort", "", `{"enabled":true,"effort":"xhigh"}`, `{"effort":"xhigh"}`},
+		{"top level wins", " high ", `{"effort":"low","summary":" detailed "}`, `{"effort":"high","summary":"detailed"}`},
+		{"blank top level", " ", `{"effort":" low "}`, `{"effort":"low"}`},
+		{"disabled", "high", `{"enabled":false,"effort":"xhigh","summary":"auto"}`, ""},
+		{"disabled summary only", "", `{"enabled":false,"summary":"auto"}`, ""},
+		{"excluded", "", `{"exclude":true,"effort":"high","summary":"auto","max_tokens":256}`, `{"effort":"high"}`},
+		{"excluded summary only", "", `{"exclude":true,"summary":"auto"}`, ""},
+		{"none", " none ", `{"effort":"high","summary":"auto"}`, `{"effort":"none"}`},
+		{"nested none", "", `{"effort":" NONE ","summary":"auto"}`, `{"effort":"NONE"}`},
+		{"summary only", "", `{"summary":" concise "}`, `{"summary":"concise"}`},
+		{"explicit summary", "", `{"enabled":true,"effort":"high","summary":"auto","exclude":false,"max_tokens":100}`, `{"effort":"high","summary":"auto"}`},
+		{"invalid flags", "", `{"enabled":"false","exclude":"true","effort":"high","summary":"auto"}`, `{"effort":"high","summary":"auto"}`},
+		{"invalid effort", "", `{"effort":123,"summary":"auto"}`, `{"summary":"auto"}`},
+		{"invalid summary", "", `{"effort":"high","summary":123}`, `{"effort":"high"}`},
+		{"malformed object", "low", `{"enabled":false,`, `{"effort":"low"}`},
+		{"non-object", "low", `[{"enabled":false}]`, `{"effort":"low"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ChatCompletionsRequestToResponsesRequest(&dto.GeneralOpenAIRequest{
+				Model: "gpt-test", Messages: []dto.Message{{Role: "user", Content: "hello"}},
+				ReasoningEffort: tt.effort, Reasoning: json.RawMessage(tt.nested),
+			})
+			require.NoError(t, err)
+			encoded, err := kitutil.Marshal(got)
+			require.NoError(t, err)
+			assert.False(t, gjson.GetBytes(encoded, "reasoning_effort").Exists())
+			value := gjson.GetBytes(encoded, "reasoning")
+			if tt.want == "" {
+				assert.Nil(t, got.Reasoning)
+				assert.False(t, value.Exists())
+				return
+			}
+			assert.JSONEq(t, tt.want, value.Raw)
+		})
+	}
+}
+
 func TestChatCompletionsRequestToResponsesRequestRejectsMultipleChoices(t *testing.T) {
 	_, err := ChatCompletionsRequestToResponsesRequest(&dto.GeneralOpenAIRequest{
 		Model: "gpt-test",

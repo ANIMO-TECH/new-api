@@ -49,6 +49,43 @@ func TestNewOpenAIChatBillingUsageRequiresTokenContent(t *testing.T) {
 	assert.Equal(t, 1, billingUsage.OpenAIUsage.PromptTokens)
 }
 
+func TestOpenAIResponsesBillingUsageClonesOutputTokenDetails(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		details OutputTokenDetails
+		want    bool
+	}{
+		{"empty", OutputTokenDetails{}, false},
+		{"negative", OutputTokenDetails{ReasoningTokens: -1}, false},
+		{"reasoning", OutputTokenDetails{ReasoningTokens: 3}, true},
+		{"text", OutputTokenDetails{TextTokens: 4}, true},
+		{"audio", OutputTokenDetails{AudioTokens: 5}, true},
+		{"image", OutputTokenDetails{ImageTokens: 6}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := &Usage{OutputTokensDetails: &tt.details}
+			assert.Equal(t, tt.want, HasOpenAIUsageTokens(source))
+			billing := NewOpenAIResponsesBillingUsage(source)
+			if !tt.want {
+				assert.Nil(t, billing)
+				return
+			}
+			require.NotNil(t, billing)
+			require.NotNil(t, billing.OpenAIUsage)
+			require.NotNil(t, billing.OpenAIUsage.OutputTokensDetails)
+			original := tt.details
+			source.OutputTokensDetails.ReasoningTokens = 42
+			assert.Equal(t, original, *billing.OpenAIUsage.OutputTokensDetails)
+			clone := CloneBillingUsage(billing)
+			require.NotNil(t, clone)
+			require.NotNil(t, clone.OpenAIUsage)
+			require.NotNil(t, clone.OpenAIUsage.OutputTokensDetails)
+			billing.OpenAIUsage.OutputTokensDetails.ReasoningTokens = 99
+			assert.Equal(t, original, *clone.OpenAIUsage.OutputTokensDetails)
+		})
+	}
+}
+
 func TestNewEstimatedGeminiChatBillingUsage(t *testing.T) {
 	billingUsage := NewEstimatedGeminiChatBillingUsage(&Usage{
 		PromptTokens:     11,

@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func newResponsesChatTestContext(t *testing.T, body string, isStream bool) (*gin.Context, *httptest.ResponseRecorder, *http.Response, *relaycommon.RelayInfo) {
@@ -46,6 +47,30 @@ func newResponsesChatTestContext(t *testing.T, body string, isStream bool) (*gin
 	return c, recorder, resp, info
 }
 
+func TestOaiResponsesToChatHandlerPreservesReasoning(t *testing.T) {
+	body := `{"id":"resp_1","object":"response","model":"gpt-test","status":"completed",
+		"output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Use lookup."}]},
+			{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"}],
+		"usage":{"input_tokens":5,"output_tokens":8,"output_tokens_details":{"reasoning_tokens":6},"total_tokens":13}}`
+	c, recorder, resp, info := newResponsesChatTestContext(t, body, false)
+	resp.Header.Set("Content-Type", "application/json")
+	usage, apiErr := OaiResponsesToChatHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 6, usage.CompletionTokenDetails.ReasoningTokens)
+	assert.Equal(t, 8, usage.CompletionTokens)
+	assert.Equal(t, 13, usage.TotalTokens)
+
+	wire := gjson.ParseBytes(recorder.Body.Bytes())
+	assert.Equal(t, "Use lookup.", wire.Get("choices.0.message.reasoning_content").String())
+	assert.Empty(t, wire.Get("choices.0.message.content").String())
+	assert.Equal(t, "lookup", wire.Get("choices.0.message.tool_calls.0.function.name").String())
+	assert.Equal(t, "tool_calls", wire.Get("choices.0.finish_reason").String())
+	assert.EqualValues(t, 6, wire.Get("usage.completion_tokens_details.reasoning_tokens").Int())
+	assert.EqualValues(t, 8, wire.Get("usage.completion_tokens").Int())
+	assert.EqualValues(t, 13, wire.Get("usage.total_tokens").Int())
+}
+
 func TestOaiResponsesToChatStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)
@@ -57,10 +82,11 @@ func TestOaiResponsesToChatStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 
 	body := strings.Join([]string{
 		`data: {"type":"response.created","response":{"id":"resp_1","model":"gpt-test","created_at":1710000000}}`,
+		`data: {"type":"response.reasoning_summary_text.delta","delta":"Use lookup."}`,
 		`data: {"type":"response.output_text.delta","delta":"hello"}`,
 		`data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup"}}`,
 		`data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"q\":\"x\"}"}`,
-		`data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}`,
+		`data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"Use lookup."}]}],"usage":{"input_tokens":2,"output_tokens":3,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":5}}}`,
 		`data: [DONE]`,
 		``,
 	}, "\n")
@@ -70,21 +96,24 @@ func TestOaiResponsesToChatStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 	usage, err := OaiResponsesToChatStreamHandler(c, info, resp)
 	require.Nil(t, err)
 	require.NotNil(t, usage)
-	require.Equal(t, 2, usage.PromptTokens)
-	require.Equal(t, 3, usage.CompletionTokens)
-	require.Equal(t, 5, usage.TotalTokens)
+	assert.Equal(t, 2, usage.PromptTokens)
+	assert.Equal(t, 3, usage.CompletionTokens)
+	assert.Equal(t, 5, usage.TotalTokens)
+	assert.Equal(t, 1, usage.CompletionTokenDetails.ReasoningTokens)
 
 	got := recorder.Body.String()
-	require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
-	require.Contains(t, got, `"role":"assistant"`)
-	require.Contains(t, got, `"content":"hello"`)
-	require.Contains(t, got, `"name":"lookup"`)
-	require.Contains(t, got, `"arguments":"{\"q\":\"x\"}"`)
-	require.Contains(t, got, `"finish_reason":"tool_calls"`)
-	require.Contains(t, got, `"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5`)
-	require.Contains(t, got, `data: [DONE]`)
+	assert.Equal(t, 1, strings.Count(got, "Use lookup."))
+	var wireUsage gjson.Result
+	for _, line := range strings.Split(got, "\n") {
+		if value := gjson.Get(strings.TrimPrefix(line, "data: "), "usage"); value.IsObject() {
+			wireUsage = value
+		}
+	}
+	assert.EqualValues(t, 1, wireUsage.Get("completion_tokens_details.reasoning_tokens").Int())
+	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	requireOrderedSubstrings(t, got,
 		`"role":"assistant"`,
+		`"reasoning_content":"Use lookup."`,
 		`"content":"hello"`,
 		`"name":"lookup"`,
 		`"arguments":"{\"q\":\"x\"}"`,
@@ -153,29 +182,48 @@ func TestOaiResponsesToChatBufferedStreamHandlerReturnsJSONFromSSE(t *testing.T)
 	gin.SetMode(gin.TestMode)
 	t.Cleanup(func() { gin.SetMode(oldMode) })
 
-	body := strings.Join([]string{
-		`data: {"type":"response.output_text.delta","delta":"buffered text"}`,
-		`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup"}}`,
-		`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"q\":\"x\"}"}`,
-		`data: {"type":"response.done","response":{"model":"gpt-test","status":"completed","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}`,
-		`data: [DONE]`,
-		``,
-	}, "\n")
+	const finalItems = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final text"}]},` +
+		`{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"q\":\"x\"}"}`
+	for _, tt := range []struct {
+		name, output, text, reasoning string
+	}{
+		{"empty output", `[]`, "buffered text", "buffered summary"},
+		{"partial output", `[` + finalItems + `]`, "final text", "buffered summary"},
+		{"complete output", `[{"type":"reasoning","summary":[{"type":"summary_text","text":"final summary"}]},` + finalItems + `]`, "final text", "final summary"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := strings.Join([]string{
+				`data: {"type":"response.reasoning_summary_text.delta","delta":"buffered summary"}`,
+				`data: {"type":"response.output_text.delta","delta":"buffered text"}`,
+				`data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup"}}`,
+				`data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\"q\":\"x\"}"}`,
+				`data: {"type":"response.done","response":{"model":"gpt-test","status":"completed","output":` + tt.output + `,"usage":{"input_tokens":1,"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3}}}`,
+				`data: [DONE]`,
+				``,
+			}, "\n")
+			c, recorder, resp, info := newResponsesChatTestContext(t, body, false)
+			usage, err := OaiResponsesToChatBufferedStreamHandler(c, info, resp)
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 1, usage.CompletionTokenDetails.ReasoningTokens)
+			assert.Equal(t, 2, usage.CompletionTokens)
+			assert.Equal(t, 3, usage.TotalTokens)
 
-	c, recorder, resp, info := newResponsesChatTestContext(t, body, false)
-
-	usage, err := OaiResponsesToChatBufferedStreamHandler(c, info, resp)
-	require.Nil(t, err)
-	require.NotNil(t, usage)
-	require.Equal(t, 3, usage.TotalTokens)
-
-	got := recorder.Body.String()
-	require.NotContains(t, got, `data:`)
-	require.Contains(t, got, `"object":"chat.completion"`)
-	require.Contains(t, got, `"content":"buffered text"`)
-	require.Contains(t, got, `"name":"lookup"`)
-	require.Contains(t, got, `"arguments":"{\"q\":\"x\"}"`)
-	require.Contains(t, got, `"finish_reason":"tool_calls"`)
+			require.True(t, gjson.ValidBytes(recorder.Body.Bytes()))
+			wire := gjson.ParseBytes(recorder.Body.Bytes())
+			assert.Equal(t, "chat.completion", wire.Get("object").String())
+			assert.Equal(t, tt.reasoning, wire.Get("choices.0.message.reasoning_content").String())
+			assert.Equal(t, tt.text, wire.Get("choices.0.message.content").String())
+			assert.Equal(t, "tool_calls", wire.Get("choices.0.finish_reason").String())
+			calls := wire.Get("choices.0.message.tool_calls").Array()
+			require.Len(t, calls, 1)
+			assert.Equal(t, "lookup", calls[0].Get("function.name").String())
+			assert.Equal(t, `{"q":"x"}`, calls[0].Get("function.arguments").String())
+			assert.EqualValues(t, 1, wire.Get("usage.completion_tokens_details.reasoning_tokens").Int())
+			assert.EqualValues(t, 2, wire.Get("usage.completion_tokens").Int())
+			assert.EqualValues(t, 3, wire.Get("usage.total_tokens").Int())
+		})
+	}
 }
 
 func TestOaiResponsesToChatStreamHandlerRejectsInvalidSettlement(t *testing.T) {

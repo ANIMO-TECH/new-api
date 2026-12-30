@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/samber/lo"
 )
 
@@ -413,10 +414,9 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 		out.MaxOutputTokens = lo.ToPtr(maxOutputTokens)
 	}
 
-	if req.ReasoningEffort != "" {
-		out.Reasoning = &dto.Reasoning{
-			Effort: req.ReasoningEffort,
-		}
+	effort, summary, _ := reasoning.ResolveChat(req.ReasoningEffort, req.Reasoning)
+	if effort != "" || summary != "" {
+		out.Reasoning = &dto.Reasoning{Effort: effort, Summary: summary}
 	}
 
 	return out, nil

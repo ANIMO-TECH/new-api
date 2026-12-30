@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,32 +50,121 @@ func TestResponsesResponseToChatCompletionsPreservesTextAndToolCalls(t *testing.
 }
 
 func TestResponsesResponseToChatCompletionsPreservesReasoningSummary(t *testing.T) {
-	resp := &dto.OpenAIResponsesResponse{
-		ID:     "resp_1",
-		Model:  "gpt-test",
-		Status: []byte(`"completed"`),
-		Output: []dto.ResponsesOutput{
-			{
-				Type: responsesOutputTypeReasoning,
-				Content: []dto.ResponsesOutputContent{
-					{Type: "summary_text", Text: "first summary"},
-					{Type: "summary_text", Text: "\n\nsecond summary"},
-				},
-			},
-			{
-				Type: responsesOutputTypeMessage,
-				Role: "assistant",
-				Content: []dto.ResponsesOutputContent{
-					{Type: "output_text", Text: "final"},
-				},
-			},
+	const message = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final"}]}`
+	tests := []struct {
+		name, output, reasoning, content string
+		tool                             bool
+	}{
+		{
+			name:      "standard summary parts",
+			output:    `[{"type":"reasoning","summary":[{"type":"summary_text","text":"first"},{"type":"summary_text","text":"second"}]},` + message + `]`,
+			reasoning: "first\n\nsecond", content: "final",
+		},
+		{
+			name:      "legacy content",
+			output:    `[{"type":"reasoning","content":[{"type":"summary_text","text":"first summary"},{"type":"summary_text","text":"\n\nsecond summary"}]},` + message + `]`,
+			reasoning: "first summary\n\nsecond summary", content: "final",
+		},
+		{
+			name:      "summary takes precedence over content",
+			output:    `[{"type":"reasoning","summary":[{"type":"summary_text","text":"summary"}],"content":[{"type":"reasoning_text","text":"legacy"}]}]`,
+			reasoning: "summary",
+		},
+		{
+			name:      "reasoning only with empty summary falls back without leaking",
+			output:    `[{"type":"reasoning","summary":[{"type":"summary_text","text":" "}],"content":[{"type":"reasoning_text","text":"legacy"}]}]`,
+			reasoning: "legacy",
+		},
+		{
+			name: "reasoning and tool call",
+			output: `[{"type":"reasoning","content":[{"type":"summary_text","text":"lookup needed"}]},
+				{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{\"q\":\"x\"}"}]`,
+			reasoning: "lookup needed", tool: true,
 		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &dto.OpenAIResponsesResponse{}
+			require.NoError(t, kitutil.Unmarshal([]byte(tt.output), &resp.Output))
+			chat, _, err := ResponsesResponseToChatCompletionsResponse(resp, "chatcmpl_1")
+			require.NoError(t, err)
+			require.Len(t, chat.Choices, 1)
+			choice := chat.Choices[0]
+			assert.Equal(t, tt.reasoning, choice.Message.GetReasoningContent())
+			assert.Equal(t, tt.content, choice.Message.StringContent())
+			if tt.content == "" {
+				assert.Equal(t, tt.reasoning, ExtractOutputTextFromResponses(resp))
+			}
+			if tt.tool {
+				assert.Equal(t, "tool_calls", choice.FinishReason)
+				calls := choice.Message.ParseToolCalls()
+				require.Len(t, calls, 1)
+				assert.Equal(t, "call_1", calls[0].ID)
+				assert.Equal(t, "lookup", calls[0].Function.Name)
+				assert.Equal(t, `{"q":"x"}`, calls[0].Function.Arguments)
+			}
+		})
+	}
+}
 
-	chat, _, err := ResponsesResponseToChatCompletionsResponse(resp, "chatcmpl_1")
-	require.NoError(t, err)
-	assert.Equal(t, "first summary\n\nsecond summary", chat.Choices[0].Message.GetReasoningContent())
-	assert.Equal(t, "final", chat.Choices[0].Message.StringContent())
+func TestUsageFromResponsesUsageReasoningTokens(t *testing.T) {
+	tests := []struct {
+		name    string
+		details *dto.OutputTokenDetails
+		want    int
+	}{
+		{"native wins", &dto.OutputTokenDetails{ReasoningTokens: 6}, 6},
+		{"legacy only", nil, 2},
+		{"zero falls back", &dto.OutputTokenDetails{}, 2},
+		{"negative falls back", &dto.OutputTokenDetails{ReasoningTokens: -1}, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			usage := UsageFromResponsesUsage(&dto.Usage{
+				InputTokens: 5, OutputTokens: 12, OutputTokensDetails: tt.details,
+				CompletionTokenDetails: dto.OutputTokenDetails{ReasoningTokens: 2, TextTokens: 3, AudioTokens: 1, ImageTokens: 2},
+			})
+			require.NotNil(t, usage)
+			assert.Equal(t, 12, usage.CompletionTokens)
+			assert.Equal(t, 17, usage.TotalTokens)
+			assert.Equal(t, dto.OutputTokenDetails{ReasoningTokens: tt.want, TextTokens: 3, AudioTokens: 1, ImageTokens: 2}, usage.CompletionTokenDetails)
+		})
+	}
+}
+
+func TestResponsesStreamTerminalReasoningSummary(t *testing.T) {
+	terminal := &dto.ResponsesStreamResponse{Type: responsesEventCompleted, Response: &dto.OpenAIResponsesResponse{
+		Output: []dto.ResponsesOutput{
+			{Type: "reasoning", Summary: []dto.ResponsesReasoningSummaryPart{{Type: "summary_text", Text: "first"}},
+				Content: []dto.ResponsesOutputContent{{Type: "reasoning_text", Text: "ignored"}}},
+			{Type: "reasoning", Summary: []dto.ResponsesReasoningSummaryPart{{Type: "summary_text", Text: " second"}}},
+			{Type: "reasoning", Content: []dto.ResponsesOutputContent{{Type: "summary_text", Text: " third"}}},
+		},
+	}}
+	for _, tt := range []struct {
+		name, delta string
+	}{
+		{"terminal only", ""},
+		{"already streamed", "first second third"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := newTestResponsesStreamState()
+			var chunks []dto.ChatCompletionsStreamResponse
+			if tt.delta != "" {
+				chunks = mustStreamChunks(t, state, &dto.ResponsesStreamResponse{Type: responsesEventReasoningSummaryDelta, Delta: tt.delta})
+			}
+			chunks = append(chunks, mustStreamChunks(t, state, terminal)...)
+			var reasoning, content string
+			for _, chunk := range chunks {
+				for _, choice := range chunk.Choices {
+					reasoning += choice.Delta.GetReasoningContent()
+					content += choice.Delta.GetContentString()
+				}
+			}
+			assert.Equal(t, "first second third", reasoning)
+			assert.Empty(t, content)
+		})
+	}
 }
 
 func TestResponsesFinishReasonFromIncompleteStatus(t *testing.T) {
@@ -428,6 +518,7 @@ func TestResponsesStreamEventToChatChunksFailedEventReturnsError(t *testing.T) {
 func TestResponsesBufferedAccumulatorSupplementsEmptyTerminalOutput(t *testing.T) {
 	acc := NewResponsesBufferedAccumulator()
 	outputIndex := 1
+	acc.ProcessEvent(&dto.ResponsesStreamResponse{Type: responsesEventReasoningSummaryDelta, Delta: "buffered summary"})
 	acc.ProcessEvent(&dto.ResponsesStreamResponse{Type: responsesEventOutputTextDelta, Delta: "buffered text"})
 	acc.ProcessEvent(&dto.ResponsesStreamResponse{
 		Type:        responsesEventOutputItemAdded,
@@ -451,12 +542,57 @@ func TestResponsesBufferedAccumulatorSupplementsEmptyTerminalOutput(t *testing.T
 	}
 	acc.SupplementResponseOutput(resp)
 
+	require.Len(t, resp.Output, 3)
+	assert.Equal(t, []dto.ResponsesReasoningSummaryPart{{Type: "summary_text", Text: "buffered summary"}}, resp.Output[0].Summary)
+	assert.Empty(t, resp.Output[0].Content)
 	chat, _, err := ResponsesResponseToChatCompletionsResponse(resp, "chatcmpl_1")
 	require.NoError(t, err)
+	assert.Equal(t, "buffered summary", chat.Choices[0].Message.GetReasoningContent())
 	assert.Equal(t, "buffered text", chat.Choices[0].Message.StringContent())
 	toolCalls := chat.Choices[0].Message.ParseToolCalls()
 	require.Len(t, toolCalls, 1)
 	assert.Equal(t, `{"q":"x"}`, toolCalls[0].Function.Arguments)
+}
+
+func TestResponsesBufferedAccumulatorSupplementsPartialTerminalOutput(t *testing.T) {
+	tests := []struct {
+		name      string
+		reasoning *dto.ResponsesOutput
+		want      string
+	}{
+		{"missing", nil, "buffered"},
+		{"empty placeholder", &dto.ResponsesOutput{Type: "reasoning", ID: "rs_1"}, "buffered"},
+		{"terminal summary", &dto.ResponsesOutput{Type: "reasoning", Summary: []dto.ResponsesReasoningSummaryPart{{Type: "summary_text", Text: "terminal"}}}, "terminal"},
+		{"legacy content", &dto.ResponsesOutput{Type: "reasoning", Content: []dto.ResponsesOutputContent{{Type: "reasoning_text", Text: "legacy"}}}, "legacy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			acc := NewResponsesBufferedAccumulator()
+			acc.ProcessEvent(&dto.ResponsesStreamResponse{Type: responsesEventReasoningSummaryDelta, Delta: "buffered"})
+			acc.ProcessEvent(&dto.ResponsesStreamResponse{Type: responsesEventOutputTextDelta, Delta: "partial"})
+			resp := &dto.OpenAIResponsesResponse{Output: []dto.ResponsesOutput{
+				{Type: "message", Role: "assistant", Content: []dto.ResponsesOutputContent{{Type: "output_text", Text: "final"}}},
+				{Type: "function_call", CallId: "call_1", Name: "lookup", Arguments: []byte(`"{}"`)},
+			}}
+			if tt.reasoning != nil {
+				resp.Output = append(resp.Output, *tt.reasoning)
+			}
+			acc.SupplementResponseOutput(resp)
+			require.Len(t, resp.Output, 3)
+			if tt.reasoning != nil {
+				assert.Equal(t, tt.reasoning.ID, resp.Output[2].ID)
+			}
+			chat, _, err := ResponsesResponseToChatCompletionsResponse(resp, "chatcmpl_1")
+			require.NoError(t, err)
+			require.Len(t, chat.Choices, 1)
+			msg := chat.Choices[0].Message
+			assert.Equal(t, tt.want, msg.GetReasoningContent())
+			assert.Equal(t, "final", msg.StringContent())
+			calls := msg.ParseToolCalls()
+			require.Len(t, calls, 1)
+			assert.Equal(t, "call_1", calls[0].ID)
+		})
+	}
 }
 
 func TestResponsesBufferedAccumulatorDoesNotDuplicatePendingArgsWithOutputIndexAndItemID(t *testing.T) {
